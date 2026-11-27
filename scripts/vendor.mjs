@@ -76,3 +76,21 @@ for (const [, subset, block] of blocks) {
 }
 await fs.writeFile(path.join(out, 'fonts.css'), localCss);
 console.log(`fonts: ${n} woff2 files`);
+
+// xterm.js for the web terminal: UMD builds + stylesheet, straight from the npm registry tarballs
+const XTERM = [
+  { name: '@xterm/xterm', version: '5.5.0', files: { 'lib/xterm.js': 'xterm.js', 'css/xterm.css': 'xterm.css', 'LICENSE': 'LICENSE' } },
+  { name: '@xterm/addon-fit', version: '0.10.0', files: { 'lib/addon-fit.js': 'addon-fit.js' } },
+];
+await fs.rm(path.join(out, 'xterm'), { recursive: true, force: true });
+await fs.mkdir(path.join(out, 'xterm'), { recursive: true });
+for (const pkgSpec of XTERM) {
+  const tmp2 = await fs.mkdtemp(path.join(os.tmpdir(), 'xterm-'));
+  const url = `https://registry.npmjs.org/${pkgSpec.name}/-/${pkgSpec.name.split('/').pop()}-${pkgSpec.version}.tgz`;
+  const res2 = await fetch(url); if (!res2.ok) throw new Error(`${pkgSpec.name} download failed: ${res2.status}`);
+  const tgz2 = path.join(tmp2, 'p.tgz'); await fs.writeFile(tgz2, Buffer.from(await res2.arrayBuffer()));
+  execFileSync('tar', ['xzf', tgz2, '-C', tmp2]);
+  for (const [from, to] of Object.entries(pkgSpec.files)) await fs.copyFile(path.join(tmp2, 'package', from), path.join(out, 'xterm', to));
+  console.log(`${pkgSpec.name} ${pkgSpec.version}: ${Object.keys(pkgSpec.files).length} files`);
+}
+await fs.writeFile(path.join(out, 'xterm', 'VERSION'), XTERM.map((x) => `${x.name} ${x.version}`).join('\n') + '\n');

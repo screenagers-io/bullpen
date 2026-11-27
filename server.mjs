@@ -5,8 +5,12 @@
 
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import net from 'node:net';
+import { isWebSocketUpgrade, acceptWebSocket } from './ws.mjs';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -47,6 +51,54 @@ const HERDR_STATE_DIRS = [
   IS_MAC && path.join(HOME, 'Library', 'Application Support', 'herdr'),
 ].filter(Boolean);
 const CLAUDE_PROJECTS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude'), 'projects');
+
+// Settings for the optional features. Defaults suit one person on one machine; every one can be
+// overridden by startServer() options, which is how the tests point them at temporary folders.
+const CONFIG = {
+  dataDir: process.env.BULLPEN_DATA_DIR || path.join(XDG_CONFIG, 'bullpen'),  // saved session + linked machines' snapshots
+  terminalCommand: process.env.BULLPEN_TERMINAL_COMMAND || null, // test hook: command to run instead of `herdr`
+  uploadDir: process.env.BULLPEN_UPLOAD_DIR || path.join(HOME, 'uploads'),   // files dropped on the web terminal land here
+  uploadMaxBytes: Number(process.env.BULLPEN_UPLOAD_MAX_MB || 50) * 1024 * 1024,
+  // Links: another Bullpen, on another machine of yours, may read this one as a "source" and show its
+  // agents. That side talks to a unix socket, reached through a reverse SSH tunnel, and must present the
+  // link secret.
+  linkSocket: process.env.BULLPEN_LINK === '0' || process.platform === 'win32' ? null : (process.env.BULLPEN_LINK_SOCKET || path.join(XDG_CONFIG, 'bullpen', 'link.sock')),
+  linkSecretFile: process.env.BULLPEN_LINK_SECRET_FILE || path.join(XDG_CONFIG, 'bullpen', 'link.secret'),
+  linkSecret: null,
+  // Sources: other Bullpens whose agents appear in this office. "name=http://link:SECRET@127.0.0.1:4901,…"
+  sources: parseSources(process.env.BULLPEN_SOURCES),
+  herdrRunner: null,                                         // test hook: replaces herdr() for session restore
+  terminalIdleMs: Number(process.env.BULLPEN_TERMINAL_IDLE_MIN || 60) * 60000,
+};
+function parseSources(spec) {
+  const out = [];
+  for (const part of String(spec || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = part.match(/^([a-z0-9][a-z0-9-]{0,15})=(https?:\/\/\S+)$/i);
+    if (!m) throw new Error(`bad BULLPEN_SOURCES entry "${part}" (want name=http://link:SECRET@host:port)`);
+    let u; try { u = new URL(m[2]); } catch { throw new Error(`bad source URL in "${part}"`); }
+    out.push({ name: m[1].toLowerCase(), url: `${u.protocol}//${u.host}`, secret: decodeURIComponent(u.password || ''), last: null });
+  }
+  const names = new Set(); for (const s of out) { if (names.has(s.name)) throw new Error(`duplicate source name ${s.name}`); names.add(s.name); }
+  return out;
+}
+export async function ensureLinkSecret(file = CONFIG.linkSecretFile) {
+  try { const v = (await fs.readFile(file, 'utf8')).trim(); if (v.length >= 32) return v; } catch { /* create */ }
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const v = crypto.randomBytes(32).toString('hex');
+  await fs.writeFile(file, v + '\n', { mode: 0o600 });
+  return v;
+}
+const SOURCE_ID = /^([a-z0-9][a-z0-9-]{0,15}):(w[0-9a-z]+(?::p[0-9a-z]+)?)$/i;
+function sourceByName(name) { return CONFIG.sources.find((x) => x.name === String(name || '').toLowerCase()) || null; }
+// which source (if any) a request is about: ?source=name, or an id prefixed with the source name
+function sourceFor(url) {
+  const explicit = url.searchParams.get('source'); if (explicit) return { src: sourceByName(explicit), explicit: true };
+  for (const key of ['pane', 'workspace']) {
+    const v = url.searchParams.get(key); if (!v) continue;
+    const m = v.match(SOURCE_ID); if (m) return { src: sourceByName(m[1]), explicit: false };
+  }
+  return null;
+}
 // Windows resolves bare command names through PATHEXT; real .exe first, script shims last.
 const EXEC_EXTS = IS_WIN
   ? ['.exe', '.com', ...(process.env.PATHEXT || '.BAT;.CMD').split(';').map((e) => e.toLowerCase()).filter((e) => e && e !== '.exe' && e !== '.com')]
@@ -461,7 +513,8 @@ async function buildState() {
   try {
     ({ snapshot } = await herdr(['api', 'snapshot']));
   } catch (err) {
-    return { ts, herdr: { running: false, error: String(err.message || err) }, workspaces: [], focused: {} };
+    const workspaces = []; const sources = await mergeSources(workspaces);
+    return { ts, sources, agentKinds: [...new Set(sources.flatMap((x) => x.agentKinds))], startableKinds: [], allKinds: [], herdr: { running: false, error: String(err.message || err) }, bullpen: { version: VERSION, terminal: await terminalAvailable() }, workspaces, focused: {} };
   }
 
   const paneActivity = new Map();
@@ -514,11 +567,15 @@ async function buildState() {
     tabs: (tabsByWs.get(w.workspace_id) || []).sort((a, b) => a.number - b.number),
   }));
 
+  const sources = await mergeSources(workspaces);
   return {
     ts,
-    agentKinds: await agentKinds(),
+    sources,
+    agentKinds: [...new Set([...(await agentKinds()), ...sources.flatMap((x) => x.agentKinds)])],
     ...(({ kinds, all }) => ({ startableKinds: kinds, allKinds: all }))(await startableKinds()),
     herdr: { running: true, version: snapshot.version, protocol: snapshot.protocol },
+    bullpen: { version: VERSION, terminal: await terminalAvailable(), session: sessionSummary(await readSnapshot(SNAPSHOT_FILE()), { running: true, openWorkspaces: workspaces.filter((w) => !w.source).length }) },
+    restore: { running: restoreJob.running, startedAt: restoreJob.startedAt, finishedAt: restoreJob.finishedAt, steps: restoreJob.steps, error: restoreJob.error },
     focused: { workspace: snapshot.focused_workspace_id, tab: snapshot.focused_tab_id, pane: snapshot.focused_pane_id },
     workspaces,
   };
@@ -544,6 +601,7 @@ async function poll() {
   try {
     const state = await buildState();
     latestState = state;
+    if (state.herdr.running) await saveSnapshot(SNAPSHOT_FILE(), snapshotFromWorkspaces(state.workspaces, { herdr: state.herdr.version })).catch((err) => console.error('[bullpen] snapshot:', err.message));
     const { ts, ...rest } = state;
     const payload = JSON.stringify(rest);
     const now = Date.now();
@@ -562,7 +620,7 @@ async function poll() {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
 
 async function serveStatic(reqPath, res) {
-  const rel = reqPath === '/' ? '/index.html' : reqPath;
+  const rel = reqPath === '/' ? '/index.html' : reqPath === '/status' ? '/status.html' : reqPath;   // typed on a phone, the extension is just noise
   const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(rel)));
   if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end(); }
   try {
@@ -587,12 +645,215 @@ function findTabForPane(paneId) {
   return null;
 }
 
+// --------------------------------------------------------- session snapshots
+// A reboot kills Herdr's processes, so Bullpen keeps what it takes to bring the session back: the
+// layout (workspaces, tabs, panes with their folders) and each agent's kind, name and session id.
+// Saved every poll when something changed, restored on request by replaying Herdr commands and
+// starting each agent with its resume flag.
+const SNAPSHOT_FILE = () => path.join(CONFIG.dataDir, 'session.json');
+const SOURCE_SNAPSHOT_FILE = (name) => path.join(CONFIG.dataDir, 'sources', `${name}.json`);
+function snapshotFromWorkspaces(workspaces, extra = {}) {
+  return {
+    savedAt: new Date().toISOString(), host: os.hostname(), ...extra,
+    workspaces: workspaces.filter((w) => !w.source).map((w) => ({
+      label: w.label,
+      cwd: (w.tabs[0] && w.tabs[0].panes[0] && w.tabs[0].panes[0].cwd) || null,
+      tabs: w.tabs.map((t) => ({ label: t.label, panes: t.panes.map((p) => ({ cwd: p.cwd, agent: p.agent || null, name: p.name || null, sessionId: p.sessionId || null })) })),
+    })),
+  };
+}
+const snapshotAgents = (snap) => snap.workspaces.reduce((n, w) => n + w.tabs.reduce((m, t) => m + t.panes.filter((p) => p.agent).length, 0), 0);
+const stable = (snap) => JSON.stringify({ ...snap, savedAt: null });
+const lastSaved = new Map(); // file -> stable json
+async function saveSnapshot(file, snap) {
+  if (!snap.workspaces.length) return;            // never overwrite a good snapshot with an empty session
+  const key = stable(snap); if (lastSaved.get(file) === key) return;
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(snap, null, 2), { mode: 0o600 }); await fs.rename(tmp, file);
+  lastSaved.set(file, key);
+}
+async function readSnapshot(file) { try { const j = JSON.parse(await fs.readFile(file, 'utf8')); return j && Array.isArray(j.workspaces) ? j : null; } catch { return null; } }
+function sessionSummary(snap, { running, openWorkspaces }) {
+  if (!snap) return null;
+  return { savedAt: snap.savedAt, host: snap.host || null, workspaces: snap.workspaces.length, agents: snapshotAgents(snap), restorable: !!running && openWorkspaces === 0 && snap.workspaces.length > 0 && !restoreJob.running };
+}
+
+// agents that can pick their conversation back up, and how to ask them
+const RESUME_ARGS = { claude: (id) => ['--resume', id], codex: (id) => ['resume', id] };
+const AGENT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+let restoreJob = { running: false, startedAt: null, finishedAt: null, steps: [], error: null, source: null };
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function restoreSession(snap, run = (args, opts) => herdr(args, opts), { settleMs = 1500 } = {}) {
+  if (restoreJob.running) throw new Error('a restore is already running');
+  restoreJob = { running: true, startedAt: new Date().toISOString(), finishedAt: null, steps: [], error: null, snapshotSavedAt: snap.savedAt };
+  const step = (text, ok = true) => { restoreJob.steps.push({ text, ok, at: new Date().toISOString() }); console.log(`[bullpen] restore: ${ok ? '' : 'FAILED '}${text}`); };
+  const usedNames = new Set(); let counter = 0;
+  const nameFor = (p) => { let n = p.name && AGENT_NAME.test(p.name) ? p.name : `${p.agent}-${++counter}`; while (usedNames.has(n)) n = `${p.agent}-${++counter}`; usedNames.add(n); return n; };
+  try {
+    const agentPanes = [];
+    for (const w of snap.workspaces) {
+      const cwd = w.cwd || HOME;
+      let created;
+      try { created = await run(['workspace', 'create', '--cwd', cwd, '--label', w.label || path.basename(cwd), '--no-focus'], { timeout: 20000 }); }
+      catch (err) { step(`workspace ${w.label}: ${err.message}`, false); continue; }
+      const wsId = created.workspace && created.workspace.workspace_id; let firstRoot = created.root_pane && created.root_pane.pane_id;
+      step(`workspace ${w.label} → ${wsId}`);
+      for (let ti = 0; ti < w.tabs.length; ti++) {
+        const t = w.tabs[ti]; let prev;
+        if (ti === 0) prev = firstRoot;
+        else {
+          try { const r = await run(['tab', 'create', '--workspace', wsId, '--cwd', (t.panes[0] && t.panes[0].cwd) || cwd, '--label', t.label || String(ti + 1), '--no-focus'], { timeout: 20000 }); prev = r.root_pane && r.root_pane.pane_id; step(`tab ${t.label || ti + 1} → ${prev}`); }
+          catch (err) { step(`tab ${t.label || ti + 1}: ${err.message}`, false); continue; }
+        }
+        const ids = [prev];
+        for (let pi = 1; pi < t.panes.length; pi++) {
+          try { const r = await run(['pane', 'split', '--pane', prev, '--direction', 'right', '--cwd', t.panes[pi].cwd || cwd, '--no-focus'], { timeout: 20000 }); prev = r.pane && r.pane.pane_id; ids.push(prev); }
+          catch (err) { step(`split in ${t.label || ti + 1}: ${err.message}`, false); ids.push(null); }
+        }
+        t.panes.forEach((p, i) => { if (p.agent && ids[i]) agentPanes.push({ ...p, paneId: ids[i], ws: w.label }); });
+      }
+    }
+    if (agentPanes.length) await sleepMs(settleMs); // fresh shells need a moment to reach their prompt
+    for (const p of agentPanes) {
+      const name = nameFor(p);
+      const resume = p.sessionId && RESUME_ARGS[p.agent] ? RESUME_ARGS[p.agent](p.sessionId) : null;
+      const args = ['agent', 'start', name, '--kind', p.agent, '--pane', p.paneId, '--timeout', '90000', ...(resume ? ['--', ...resume] : [])];
+      try { await run(args, { timeout: 120000 }); step(`${p.agent} "${name}" in ${p.paneId}${resume ? ' (conversation resumed)' : ' (fresh; this kind cannot resume)'}`); }
+      catch (err) { const msg = String(err.message || err); if (/agent_not_ready/.test(msg)) step(`${p.agent} "${name}" started in ${p.paneId}, still warming up`); else step(`${p.agent} "${name}" in ${p.paneId}: ${msg}`, false); }
+    }
+    step(`done: ${snap.workspaces.length} workspace${snap.workspaces.length === 1 ? '' : 's'}, ${agentPanes.length} agent${agentPanes.length === 1 ? '' : 's'}`);
+  } catch (err) { restoreJob.error = String(err.message || err); step(restoreJob.error, false); }
+  finally { restoreJob.running = false; restoreJob.finishedAt = new Date().toISOString(); setTimeout(poll, 300); }
+  return restoreJob;
+}
+
+// ------------------------------------------------------------------ sources
+// A source is another Bullpen reached at a localhost port (the far end of a reverse SSH tunnel to its
+// link socket). Its state is merged into ours with ids prefixed "name:", and requests about its panes
+// are forwarded to it with the link secret.
+function sourceRequest(src, { method = 'GET', pathname, headers = {}, body = null, bodyStream = null, timeout = 4000 }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(src.url);
+    const req = http.request({ host: u.hostname, port: u.port, method, path: pathname, headers: { host: 'link', 'x-bullpen-link': src.secret, ...headers }, timeout }, resolve);
+    req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
+    if (bodyStream) { bodyStream.on('error', (e) => req.destroy(e)); bodyStream.pipe(req); }   // uploads: piped, never buffered
+    else { if (body) req.write(body); req.end(); }
+  });
+}
+async function fetchSourceState(src) {
+  try {
+    const res = await sourceRequest(src, { pathname: '/api/state' });
+    let d = ''; for await (const c of res) d += c;
+    if (res.statusCode !== 200) throw new Error(`HTTP ${res.statusCode}${res.statusCode === 403 ? ' (link secret rejected)' : ''}`);
+    const st = JSON.parse(d);
+    src.last = { ok: true, at: Date.now(), state: st, error: null };
+  } catch (err) {
+    src.last = { ok: false, at: Date.now(), state: null, error: err.code === 'ECONNREFUSED' ? 'not connected (is `bullpen link` running there?)' : String(err.message || err) };
+  }
+  return src.last;
+}
+function prefixWorkspace(name, w) {
+  const p = (id) => (id ? `${name}:${id}` : id);
+  return { ...w, id: p(w.id), source: name, active_tab_id: p(w.active_tab_id), tabs: (w.tabs || []).map((t) => ({ ...t, id: p(t.id), panes: (t.panes || []).map((q) => ({ ...q, id: p(q.id), source: name })) })) };
+}
+async function sourceSummary(src, last) {
+  const st = last.ok ? last.state : null;
+  if (st && st.workspaces && st.workspaces.length) await saveSnapshot(SOURCE_SNAPSHOT_FILE(src.name), snapshotFromWorkspaces(st.workspaces, { host: src.name })).catch(() => {});
+  const stored = await readSnapshot(SOURCE_SNAPSHOT_FILE(src.name));
+  const session = stored ? { savedAt: stored.savedAt, host: stored.host || src.name, workspaces: stored.workspaces.length, agents: snapshotAgents(stored), restorable: !!(st && st.herdr && st.herdr.running) && (st.workspaces || []).length === 0 && stored.workspaces.length > 0 && !(st.restore && st.restore.running) } : null;
+  return { name: src.name, ok: last.ok, error: last.error, herdr: st ? st.herdr : null, startableKinds: st ? st.startableKinds || [] : [], agentKinds: st ? st.agentKinds || [] : [], terminal: !!(st && st.bullpen && st.bullpen.terminal), version: st && st.bullpen ? st.bullpen.version : null, session, restore: st ? st.restore || null : null };
+}
+async function mergeSources(workspaces) {
+  const results = await Promise.all(CONFIG.sources.map(async (src) => {
+    const last = await fetchSourceState(src);
+    return { src, last, summary: await sourceSummary(src, last) };
+  }));
+  // by name, never by which machine answered first: the banks are laid out in this order, so a
+  // race between two sources would move every desk in the office once a second
+  results.sort((a, b) => a.src.name.localeCompare(b.src.name));
+  for (const { src, last } of results) {
+    if (last.ok) for (const w of last.state.workspaces || []) workspaces.push(prefixWorkspace(src.name, w));
+  }
+  return results.map((r) => r.summary);
+}
+async function proxyToSource(src, req, res, url) {
+  // rewrite ids back to the source's own ids and forward the request as-is
+  const q = new URLSearchParams(url.searchParams);
+  q.delete('source');
+  for (const key of ['pane', 'workspace']) { const v = q.get(key); if (v && v.startsWith(`${src.name}:`)) q.set(key, v.slice(src.name.length + 1)); }
+  const streamBody = url.pathname === '/api/upload';   // a file: pipe it through; readBody is text and capped
+  let body = req.method === 'GET' || req.method === 'HEAD' || streamBody ? null : await readBody(req).catch(() => '');
+  if (url.pathname === '/api/restore' && req.method === 'POST' && !body) { const stored = await readSnapshot(SOURCE_SNAPSHOT_FILE(src.name)); if (stored) body = JSON.stringify({ snapshot: stored }); }
+  try {
+    const up = await sourceRequest(src, { method: req.method, pathname: `${url.pathname}${q.toString() ? `?${q}` : ''}`, headers: { 'content-type': req.headers['content-type'] || 'application/json', ...(streamBody && req.headers['content-length'] ? { 'content-length': req.headers['content-length'] } : {}) }, body, bodyStream: streamBody ? req : null, timeout: 130000 });
+    res.writeHead(up.statusCode, { 'Content-Type': up.headers['content-type'] || 'application/json', 'Cache-Control': 'no-cache' });
+    up.pipe(res);
+    up.on('end', () => setTimeout(poll, 250));
+  } catch (err) { sendJson(res, 502, { error: `${src.name}: ${err.code === 'ECONNREFUSED' ? 'not connected' : err.message}` }); }
+}
+function spliceUpgradeToSource(src, req, socket, head) {
+  const u = new URL(src.url);
+  const lines = ['GET /api/terminal HTTP/1.1', 'host: link', `x-bullpen-link: ${src.secret}`, 'connection: Upgrade', 'upgrade: websocket', `sec-websocket-key: ${req.headers['sec-websocket-key']}`, `sec-websocket-version: ${req.headers['sec-websocket-version'] || '13'}`];
+  if (req.headers['sec-websocket-protocol']) lines.push(`sec-websocket-protocol: ${req.headers['sec-websocket-protocol']}`);
+  const up = net.connect(Number(u.port), u.hostname, () => { up.write(lines.join('\r\n') + '\r\n\r\n'); if (head && head.length) up.write(head); socket.pipe(up); up.pipe(socket); });
+  up.on('error', () => refuseSocket(socket, 502, 'Bad Gateway'));
+  socket.on('error', () => up.destroy()); socket.on('close', () => up.destroy()); up.on('close', () => socket.destroy());
+  socket.setNoDelay(true); up.setNoDelay(true);
+}
+const PROXIED_PATHS = new Set(['/api/restore', '/api/focus', '/api/rename', '/api/workspace/rename', '/api/agent/new', '/api/workspace/new', '/api/prompt', '/api/dirs', '/api/agent/close', '/api/workspace/close', '/api/pick-folder', '/api/herdr/start', '/api/read', '/api/explain', '/api/upload']);
+
+// ------------------------------------------------------------- web terminal
+// The Herdr terminal UI, in the page. Bullpen runs as the same user as Herdr, so it can start the `herdr`
+// client in a pseudo-terminal (pty-bridge.py, standard library only) and relay bytes over a WebSocket.
+// Binary frames carry terminal data both ways; text frames are JSON control messages
+// ({type:'resize',cols,rows} from the page, {type:'exit',code} / {type:'error',message} from here).
+const PTY_BRIDGE = path.join(__dirname, 'pty-bridge.py');
+let pythonPath = null;
+async function findPython() {
+  if (pythonPath) return pythonPath;
+  pythonPath = await findInDirs('python3', pathDirs()) || await findInDirs('python', pathDirs());
+  return pythonPath;
+}
+export async function terminalAvailable() { return !IS_WIN && !!(await findPython()); }
+const terminals = new Set();
+for (const sig of ['exit']) process.on(sig, () => { for (const t of terminals) { try { t.child.kill('SIGKILL'); } catch { /* ignore */ } } });
+async function openTerminal(req, socket, head) {
+  const ws = acceptWebSocket(req, socket, head); if (!ws) return;
+  const py = await findPython();
+  if (!py) { ws.sendText(JSON.stringify({ type: 'error', message: 'python3 is needed on the server for the web terminal' })); return ws.close(1011, 'no python'); }
+  const cmd = CONFIG.terminalCommand ? ['sh', '-c', CONFIG.terminalCommand] : [await herdrBinPath()];
+  if (!cmd[0]) { ws.sendText(JSON.stringify({ type: 'error', message: herdrMissingMessage() })); return ws.close(1011, 'no herdr'); }
+  const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'C.UTF-8' };
+  const child = spawn(py, [PTY_BRIDGE, ...cmd], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const session = { ws, child, viewer: req.viewer || 'local', startedAt: Date.now(), lastInput: Date.now() };
+  terminals.add(session);
+  logAction(req, `terminal opened (${cmd.join(' ')})`);
+  const send = (kind, payload) => { const h = Buffer.alloc(5); h[0] = kind; h.writeUInt32BE(payload.length, 1); if (child.stdin.writable) child.stdin.write(Buffer.concat([h, payload])); };
+  child.stdout.on('data', (d) => ws.send(d));
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += d; if (stderr.length > 4000) stderr = stderr.slice(-4000); });
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) { session.lastInput = Date.now(); send(0, data); return; }
+    try { const m = JSON.parse(data.toString('utf8')); if (m.type === 'resize' && m.cols > 0 && m.rows > 0) send(1, Buffer.from(JSON.stringify({ cols: Math.min(500, m.cols | 0), rows: Math.min(200, m.rows | 0) }))); } catch { /* ignore */ }
+  });
+  const idle = setInterval(() => { if (Date.now() - session.lastInput > CONFIG.terminalIdleMs) { ws.sendText(JSON.stringify({ type: 'exit', code: 0, reason: 'idle' })); ws.close(1000, 'idle'); } }, 30000); idle.unref();
+  const finish = (code) => { clearInterval(idle); terminals.delete(session); if (!ws.closed) { ws.sendText(JSON.stringify({ type: 'exit', code, message: stderr.trim().split('\n').pop() || '' })); ws.close(1000, 'exit'); } };
+  child.on('exit', (code, sig) => finish(code ?? (sig ? 128 : 1)));
+  child.on('error', (err) => { ws.sendText(JSON.stringify({ type: 'error', message: err.message })); finish(1); });
+  const reap = () => { if (child.exitCode !== null) return; try { child.stdin.end(); } catch { /* gone */ } setTimeout(() => { if (child.exitCode === null) child.kill('SIGTERM'); }, 1500).unref(); setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL'); }, 4000).unref(); };
+  session.reap = reap;
+  ws.on('close', () => { clearInterval(idle); terminals.delete(session); reap(); });
+  ws.on('error', () => { /* socket errors end in close */ });
+}
+
 // ------------------------------------------------------------ request guard
 // The POST endpoints drive the user's Herdr session (start agents, send prompts, close workspaces).
 // A web page in the same browser could otherwise fire such requests at 127.0.0.1 (CSRF), and a DNS
 // rebinding attack could point a public hostname at the loopback address. So: the Host header must
 // name this server, and a POST must come from our own origin (or from a non-browser client, which
-// sends neither Origin nor Sec-Fetch-Site).
+// sends neither Origin nor Sec-Fetch-Site). Requests on the link socket are the exception: no browser
+// is on the other end, and they must carry the link secret instead.
 let boundHost = HOST, boundPort = PORT;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1', '0.0.0.0', '[::]', '::']);
 function allowedHost(hostHeader) {
@@ -603,7 +864,17 @@ function allowedHost(hostHeader) {
   if (LOOPBACK.has(boundHost)) return LOOPBACK.has(name) && name !== '0.0.0.0' && name !== '[::]' && name !== '::';
   return name === boundHost.toLowerCase() || LOOPBACK.has(name) || /^(\[?[0-9a-f:.]+\]?)$/i.test(name); // bound to a LAN address on purpose
 }
+function refuseSocket(socket, status, text) { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); }
+function linkSecretMatches(given) {
+  if (!given || !CONFIG.linkSecret) return false;
+  const a = Buffer.from(String(given)), b = Buffer.from(CONFIG.linkSecret);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 function guard(req, res) {
+  if (req.isLink) { // arrived on the link socket: only the link secret counts
+    if (!linkSecretMatches(req.headers['x-bullpen-link'])) { sendJson(res, 403, { error: 'link secret missing or wrong' }); return false; }
+    req.viewer = 'link'; return true;
+  }
   if (!allowedHost(req.headers.host)) { sendJson(res, 421, { error: 'unexpected Host header' }); return false; }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin, site = req.headers['sec-fetch-site'];
@@ -612,11 +883,62 @@ function guard(req, res) {
   }
   return true;
 }
+function logAction(req, what) { console.log(`[bullpen] ${req.viewer || 'local'}: ${what}`); }
 
-const server = http.createServer(async (req, res) => {
-  if (!guard(req, res)) return;
-  const url = new URL(req.url, `http://${req.headers.host}`);
+// ---- uploads: files dropped on the web terminal. Streamed straight to disk -- never held in memory and
+// never through readBody, which is text-only and capped for JSON -- under a size cap enforced as the
+// bytes arrive, then moved into place under a name that cannot leave the upload folder or replace a
+// file already there. fs.link fails on an existing name, so two uploads of the same file at the same
+// moment still end up as two files instead of one silently overwriting the other.
+function uploadName(raw) {
+  let n = String(raw || '').split(/[\\/]/).pop();                     // a basename, whatever the browser sent
+  n = n.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
+  if (Buffer.byteLength(n) > 120) { const ext = path.extname(n).slice(0, 16); let stem = n.slice(0, n.length - ext.length); while (stem && Buffer.byteLength(stem + ext) > 120) stem = stem.slice(0, -1); n = stem + ext; }
+  return n;
+}
+async function receiveUpload(req, dir, rawName, maxBytes) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const name = uploadName(rawName);
+  if (!name) throw fail(400, 'a file name is required');
+  const tooBig = () => fail(413, `too large: the limit is ${Math.round(maxBytes / 1048576)} MB`);
+  if (Number(req.headers['content-length']) > maxBytes) throw tooBig();
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const tmp = path.join(dir, `.${crypto.randomBytes(6).toString('hex')}.part`);
+  let size = 0;
   try {
+    await new Promise((resolve, reject) => {
+      const out = createWriteStream(tmp, { mode: 0o600, flags: 'wx' });
+      req.on('data', (c) => { size += c.length; if (size > maxBytes) { req.unpipe(out); out.destroy(); reject(tooBig()); } });
+      req.on('close', () => { if (!req.complete) { out.destroy(); reject(fail(400, 'upload aborted')); } });
+      out.on('error', reject); out.on('finish', resolve);
+      req.pipe(out);
+    });
+    const ext = path.extname(name), stem = name.slice(0, name.length - ext.length);
+    for (let i = 0; i < 1000; i++) {
+      const final = path.join(dir, i ? `${stem} (${i})${ext}` : name);
+      try { await fs.link(tmp, final); return { path: final, name: path.basename(final), size }; }
+      catch (err) { if (err.code !== 'EEXIST') throw err; }
+    }
+    throw fail(409, 'too many files with that name');
+  } finally { await fs.rm(tmp, { force: true }); }
+}
+function readBody(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function handleRequest(req, res) {
+  if (!guard(req, res)) return;
+  const url = new URL(req.url, `http://${req.headers.host || 'link'}`);
+  try {
+    if (PROXIED_PATHS.has(url.pathname) && CONFIG.sources.length && !req.isLink) {
+      const hit = sourceFor(url);
+      if (hit) { if (!hit.src) return sendJson(res, 400, { error: 'unknown source' }); return proxyToSource(hit.src, req, res, url); }
+    }
     if (url.pathname === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(': connected\n\n');
@@ -626,8 +948,21 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => { clearInterval(keepalive); clients.delete(res); });
       return;
     }
+    if (url.pathname === '/api/restore' && req.method === 'GET') {
+      return sendJson(res, 200, { ...restoreJob, snapshot: sessionSummary(await readSnapshot(SNAPSHOT_FILE()), { running: !!(latestState && latestState.herdr.running), openWorkspaces: latestState ? latestState.workspaces.filter((w) => !w.source).length : 0 }) });
+    }
+    if (url.pathname === '/api/restore' && req.method === 'POST') {
+      let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { /* no body */ }
+      const snap = body.snapshot && Array.isArray(body.snapshot.workspaces) ? body.snapshot : await readSnapshot(SNAPSHOT_FILE());
+      if (!snap || !snap.workspaces.length) return sendJson(res, 400, { error: 'no saved session to restore' });
+      if (restoreJob.running) return sendJson(res, 409, { error: 'a restore is already running' });
+      if (!CONFIG.herdrRunner && !(await herdrAlive())) return sendJson(res, 400, { error: 'Herdr is not running; start it first' });
+      logAction(req, `restore session saved ${snap.savedAt} (${snap.workspaces.length} workspaces, ${snapshotAgents(snap)} agents)`);
+      restoreSession(snap, CONFIG.herdrRunner || undefined, CONFIG.herdrRunner ? { settleMs: 0 } : {}); // runs in the background; GET /api/restore and the state stream report progress
+      return sendJson(res, 202, { ok: true, started: true, workspaces: snap.workspaces.length, agents: snapshotAgents(snap) });
+    }
     if (url.pathname === '/api/version') {
-      return sendJson(res, 200, { name: 'bullpen', version: VERSION, platform: process.platform, herdr: await herdrBinPath() });
+      return sendJson(res, 200, { name: 'bullpen', version: VERSION, platform: process.platform, herdr: await herdrBinPath(), terminal: await terminalAvailable() });
     }
     if (url.pathname === '/api/state') {
       return sendJson(res, 200, latestState || (await buildState()));
@@ -664,6 +999,7 @@ const server = http.createServer(async (req, res) => {
       if (!label) return sendJson(res, 400, { error: 'label is required' });
       if (label.length > 40) return sendJson(res, 400, { error: 'label must be 40 characters or fewer' });
       try {
+        logAction(req, `rename workspace ${wsId} -> ${label}`);
         const result = await herdr(['workspace', 'rename', wsId, label]);
         setTimeout(poll, 150);
         return sendJson(res, 200, { ok: true, result });
@@ -708,6 +1044,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (!paneId) return sendJson(res, 500, { error: 'could not create a pane' });
         try {
+          logAction(req, `start ${kind} "${name}" in ${paneId}`);
           await herdr(['agent', 'start', name, '--kind', kind, '--pane', paneId, '--timeout', '90000'], { timeout: 120000 });
         } catch (err) {
           const msg = String(err.message || err);
@@ -728,6 +1065,7 @@ const server = http.createServer(async (req, res) => {
       try { if (!(await fs.stat(cwd)).isDirectory()) throw new Error('not a directory'); }
       catch { return sendJson(res, 400, { error: `no such folder: ${cwd}` }); }
       try {
+        logAction(req, `create workspace ${cwd}`);
         const args = ['workspace', 'create', '--cwd', cwd, '--no-focus'];
         if (label) args.push('--label', label);
         const r = await herdr(args, { timeout: 15000 });
@@ -741,10 +1079,21 @@ const server = http.createServer(async (req, res) => {
       if (!PANE_ID.test(pane)) return sendJson(res, 400, { error: 'bad pane id' });
       if (!text.trim()) return sendJson(res, 400, { error: 'prompt is empty' });
       try {
+        logAction(req, `prompt -> ${pane}: ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
         const r = await herdr(['agent', 'prompt', pane, text], { timeout: 20000 });
         setTimeout(poll, 300);
         return sendJson(res, 200, { ok: true, result: r });
       } catch (err) { return sendJson(res, 400, { error: String(err.message || err) }); }
+    }
+    if (url.pathname === '/api/upload' && req.method === 'POST') {
+      try {
+        const r = await receiveUpload(req, CONFIG.uploadDir, url.searchParams.get('name'), CONFIG.uploadMaxBytes);
+        logAction(req, `uploaded ${r.name} (${r.size} bytes) to ${CONFIG.uploadDir}`);
+        return sendJson(res, 200, { ok: true, ...r });
+      } catch (err) {
+        res.on('finish', () => { if (!req.complete) req.destroy(); });   // stop reading a body that was refused
+        return sendJson(res, err.status || 500, { error: err.message });
+      }
     }
     if (url.pathname === '/api/dirs') {
       let dir = (url.searchParams.get('path') || '~').trim();
@@ -767,6 +1116,7 @@ const server = http.createServer(async (req, res) => {
       try {
         // closing the last pane of a tab leaves an empty tab behind, so close the tab instead
         const useTab = scope === 'tab' || siblings <= 1;
+        logAction(req, `close ${useTab ? `tab ${tabId}` : `pane ${pane}`}`);
         const r = await herdr(useTab ? ['tab', 'close', tabId] : ['pane', 'close', pane], { timeout: 15000 });
         setTimeout(poll, 250);
         return sendJson(res, 200, { ok: true, closed: useTab ? tabId : pane, result: r });
@@ -779,6 +1129,7 @@ const server = http.createServer(async (req, res) => {
       const state = latestState || (await buildState());
       if (!state.workspaces.some((w) => w.id === wsId)) return sendJson(res, 400, { error: 'workspace not found' });
       try {
+        logAction(req, `close workspace ${wsId}`);
         const r = await herdr(['workspace', 'close', wsId], { timeout: 15000 });
         setTimeout(poll, 250);
         return sendJson(res, 200, { ok: true, closed: wsId, result: r });
@@ -792,7 +1143,7 @@ const server = http.createServer(async (req, res) => {
       finally { pickerOpen = false; }
     }
     if (url.pathname === '/api/herdr/start' && req.method === 'POST') {
-      try { const r = await startHerdrServer(); setTimeout(poll, 100); return sendJson(res, 200, { ok: true, ...r }); }
+      try { logAction(req, 'start herdr server'); const r = await startHerdrServer(); setTimeout(poll, 100); return sendJson(res, 200, { ok: true, ...r }); }
       catch (err) { return sendJson(res, 500, { error: String(err.message || err) }); }
     }
     if (url.pathname === '/api/open-terminal' && req.method === 'POST') {
@@ -835,9 +1186,40 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     return sendJson(res, 500, { error: String(err.message || err) });
   }
-});
+}
+function handleUpgrade(req, socket, head) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (url.pathname !== '/api/terminal' || !isWebSocketUpgrade(req)) return refuseSocket(socket, 404, 'Not Found');
+  // same walls as HTTP requests, answered on the raw socket
+  const fake = { writeHead: (st) => { fake.status = st; }, end: () => {}, status: 200 };
+  if (!guard(req, fake)) return refuseSocket(socket, fake.status || 403, fake.status === 421 ? 'Misdirected Request' : 'Forbidden');
+  if (!req.isLink) {
+    // A WebSocket handshake is a GET, so the POST origin check in guard() does not cover it, and any page
+    // open in the browser may attempt one. Browsers always send Origin on these: it must be this page.
+    const origin = String(req.headers.origin || '').toLowerCase();
+    if (!origin || origin !== `http://${String(req.headers.host).toLowerCase()}`) return refuseSocket(socket, 403, 'Forbidden');
+    const srcName = url.searchParams.get('source');
+    if (srcName) {
+      const src = sourceByName(srcName); if (!src) return refuseSocket(socket, 404, 'Not Found');
+      logAction(req, `terminal opened on source ${src.name}`); return spliceUpgradeToSource(src, req, socket, head);
+    }
+  }
+  openTerminal(req, socket, head).catch((err) => { console.error('[bullpen] terminal:', err.message); try { socket.destroy(); } catch { /* ignore */ } });
+}
+const server = http.createServer(handleRequest);
+server.on('upgrade', handleUpgrade);
+let linkServer = null;
 
-export function startServer({ port = PORT, host = HOST, pollMs = POLL_MS, quiet = false } = {}) {
+export function startServer({ port = PORT, host = HOST, pollMs = POLL_MS, quiet = false, uploadDir, uploadMaxBytes, dataDir, terminalCommand, terminalIdleMs, linkSocket, linkSecret, sources, herdrRunner } = {}) {
+  if (herdrRunner !== undefined) CONFIG.herdrRunner = herdrRunner;
+  if (linkSocket !== undefined) CONFIG.linkSocket = linkSocket;
+  if (linkSecret !== undefined) CONFIG.linkSecret = linkSecret;
+  if (sources !== undefined) CONFIG.sources = typeof sources === 'string' ? parseSources(sources) : sources;
+  if (terminalCommand !== undefined) CONFIG.terminalCommand = terminalCommand;
+  if (terminalIdleMs !== undefined) CONFIG.terminalIdleMs = terminalIdleMs;
+  if (dataDir !== undefined) CONFIG.dataDir = dataDir;
+  if (uploadDir !== undefined) CONFIG.uploadDir = uploadDir;
+  if (uploadMaxBytes !== undefined) CONFIG.uploadMaxBytes = uploadMaxBytes;
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, async () => {
@@ -848,15 +1230,29 @@ export function startServer({ port = PORT, host = HOST, pollMs = POLL_MS, quiet 
         console.log(`bullpen ${VERSION}  →  ${url}   (herdr: ${bin || 'not found'}, polling every ${pollMs}ms)`);
         if (!bin) console.warn(`[bullpen] ${herdrMissingMessage()}`);
       }
+      // link listener: a unix socket (0600) that another Bullpen reaches through a reverse SSH tunnel
+      if (CONFIG.linkSocket) {
+        try {
+          if (!CONFIG.linkSecret) CONFIG.linkSecret = await ensureLinkSecret();
+          await fs.mkdir(path.dirname(CONFIG.linkSocket), { recursive: true, mode: 0o700 });
+          try { await fs.unlink(CONFIG.linkSocket); } catch { /* none */ }
+          linkServer = http.createServer((req, res) => { req.isLink = true; handleRequest(req, res); });
+          linkServer.on('upgrade', (req, socket, head) => { req.isLink = true; handleUpgrade(req, socket, head); });
+          await new Promise((res, rej) => { linkServer.once('error', rej); linkServer.listen(CONFIG.linkSocket, res); });
+          await fs.chmod(CONFIG.linkSocket, 0o600);
+          if (!quiet) console.log(`[bullpen] link socket ${CONFIG.linkSocket} (secret in ${CONFIG.linkSecretFile}; \`bullpen link <ssh-target>\` publishes it)`);
+        } catch (err) { if (!quiet) console.warn(`[bullpen] link listener disabled: ${err.message}`); linkServer = null; }
+      }
+      if (CONFIG.sources.length && !quiet) console.log(`[bullpen] sources: ${CONFIG.sources.map((x) => `${x.name} → ${x.url}`).join(', ')}`);
       poll();
       const timer = setInterval(poll, pollMs);
       timer.unref();
-      resolve({ url, port: boundPort, server, close: () => { clearInterval(timer); for (const c of clients) c.end(); return new Promise((r) => server.close(r)); } });
+      resolve({ url, port: boundPort, server, linkSocket: linkServer ? CONFIG.linkSocket : null, close: () => { clearInterval(timer); for (const c of clients) c.end(); return Promise.all([new Promise((r) => server.close(r)), linkServer ? new Promise((r) => linkServer.close(r)) : null]); } });
     });
   });
 }
 
-export const internals = { pathDirs, findInDirs, cmdQuote, needsShell, isTuiCommandLine, HERDR_BIN_DIRS, HERDR_STATE_DIRS };
+export const internals = { pathDirs, findInDirs, cmdQuote, needsShell, isTuiCommandLine, HERDR_BIN_DIRS, HERDR_STATE_DIRS, parseSources, prefixWorkspace, snapshotFromWorkspaces, restoreSession, RESUME_ARGS };
 
 // `node server.mjs` still works as before; `bin/bullpen.mjs` imports startServer instead.
 const invokedDirectly = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;

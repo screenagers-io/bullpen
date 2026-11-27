@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 process.env.HERDR_BIN = '/nonexistent/herdr'; // never touch a real Herdr from the tests
+process.env.BULLPEN_LINK = '0';               // no link socket in the user's config dir during tests
 const { startServer } = await import('../server.mjs');
 
 let srv, base, port;
