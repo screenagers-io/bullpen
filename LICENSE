@@ -21,4 +21,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Bundled third-party code: three.js (public/vendor/three, MIT, see its LICENSE file),
+xterm.js and its fit addon (public/vendor/xterm, MIT, see its LICENSE file),
 Press Start 2P and IBM Plex Mono web fonts (public/vendor/fonts, SIL Open Font License 1.1).

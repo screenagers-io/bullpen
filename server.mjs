@@ -1235,6 +1235,9 @@ export function startServer({ port = PORT, host = HOST, pollMs = POLL_MS, quiet 
         try {
           if (!CONFIG.linkSecret) CONFIG.linkSecret = await ensureLinkSecret();
           await fs.mkdir(path.dirname(CONFIG.linkSocket), { recursive: true, mode: 0o700 });
+          // a second Bullpen on this machine must not take the socket from the first: only a dead one is replaced
+          const inUse = await new Promise((r) => { const c = net.connect(CONFIG.linkSocket, () => { c.destroy(); r(true); }); c.on('error', () => r(false)); });
+          if (inUse) throw new Error(`${CONFIG.linkSocket} belongs to another running Bullpen`);
           try { await fs.unlink(CONFIG.linkSocket); } catch { /* none */ }
           linkServer = http.createServer((req, res) => { req.isLink = true; handleRequest(req, res); });
           linkServer.on('upgrade', (req, socket, head) => { req.isLink = true; handleUpgrade(req, socket, head); });
