@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Bullpen · status</title>
+<!--
+  The office is a 3D canvas: lovely on a desk, useless on a phone in a queue. This answers the one
+  question worth asking from away from the desk -- is anything waiting on me? -- as plain HTML that
+  loads in a blink. Open /status on the machine running Bullpen, or from a phone when Bullpen was started
+  with --host on an address the phone can reach.
+-->
+<style>
+  :root { --bg:#14120f; --card:#1e1b17; --line:#332e27; --ink:#f3ede6; --muted:#a79f93;
+          --working:#4ade80; --idle:#60a5fa; --blocked:#fb923c; --done:#22c55e; --unknown:#9ca3af; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+         padding: max(12px, env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom)); }
+  header { display:flex; align-items:baseline; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+  h1 { font-size:15px; letter-spacing:.08em; margin:0; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--unknown); display:inline-block; }
+  .dot.on { background:var(--working); } .dot.off { background:var(--blocked); }
+  .counts { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:16px; }
+  .count { background:var(--card); border:1px solid var(--line); border-radius:999px; padding:5px 11px; font-size:13px; }
+  .count b { font-weight:700; }
+  .ws { color:var(--muted); font-size:12px; letter-spacing:.06em; margin:18px 0 7px; text-transform:uppercase; }
+  .row { display:block; background:var(--card); border:1px solid var(--line); border-left-width:4px;
+         border-radius:10px; padding:11px 13px; margin-bottom:8px; text-decoration:none; color:inherit; }
+  .row.blocked { border-left-color:var(--blocked); background:#2a1f16; }
+  .row.working { border-left-color:var(--working); } .row.idle { border-left-color:var(--idle); }
+  .row.done { border-left-color:var(--done); } .row.unknown { border-left-color:var(--unknown); }
+  .name { display:flex; gap:8px; align-items:baseline; justify-content:space-between; }
+  .name b { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .state { font-size:11px; letter-spacing:.07em; text-transform:uppercase; flex:none; }
+  .state.blocked { color:var(--blocked); } .state.working { color:var(--working); }
+  .state.idle { color:var(--idle); } .state.done { color:var(--done); } .state.unknown { color:var(--unknown); }
+  .what { color:var(--muted); font-size:13px; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .empty { color:var(--muted); padding:28px 4px; text-align:center; }
+  footer { margin-top:22px; display:flex; gap:12px; align-items:center; }
+  footer a { color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:9px;
+             padding:10px 14px; text-decoration:none; font-size:14px; }
+  .when { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header><span class="dot" id="conn"></span><h1>BULLPEN</h1><span class="when" id="when">connecting…</span></header>
+<div class="counts" id="counts"></div>
+<div id="list"></div>
+<footer><a href="/">Open the office</a><span class="when" id="ver"></span></footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ORDER = { blocked: 0, working: 1, done: 2, idle: 3, unknown: 4 };   // what needs you, first
+const ago = (ts) => {
+  if (!ts) return '';
+  const m = Math.floor((Date.now() - Date.parse(ts)) / 60000);
+  if (!isFinite(m) || m < 0) return '';
+  return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
+};
+
+function render(state) {
+  $('conn').className = 'dot ' + (state.herdr && state.herdr.running ? 'on' : 'off');
+  $('ver').textContent = state.herdr && state.herdr.running ? `herdr ${state.herdr.version || ''}`.trim() : 'herdr not running';
+  const rows = [];
+  for (const w of state.workspaces || []) for (const t of w.tabs || []) for (const p of t.panes || []) {
+    if (!p.agent) continue;
+    rows.push({ ws: w.label || w.id, source: w.source || null, id: p.id,
+      name: p.name || p.title || p.cwdName || p.id,
+      state: p.agent_status || 'unknown',
+      what: (p.activity && p.activity.lastTool && [p.activity.lastTool.name, p.activity.lastTool.detail].filter(Boolean).join(' ')) || p.cwdName || '',
+      when: ago(p.activity && p.activity.lastTs) });
+  }
+  const by = (s) => rows.filter((r) => r.state === s).length;
+  $('counts').innerHTML = ['working', 'blocked', 'idle', 'done']
+    .map((s) => `<span class="count"><b>${by(s)}</b> ${s}</span>`).join('') +
+    `<span class="count"><b>${rows.length}</b> agents</span>`;
+
+  if (!rows.length) { $('list').innerHTML = '<div class="empty">No agents are running.<br>Open the office to start one.</div>'; return; }
+  rows.sort((a, b) => (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9) || a.ws.localeCompare(b.ws) || a.name.localeCompare(b.name));
+  let html = '', ws = null;
+  for (const r of rows) {
+    const head = r.state === 'blocked' ? 'NEEDS YOU' : r.ws;   // blocked agents lead, under their own heading
+    if (head !== ws) { ws = head; html += `<div class="ws">${esc(ws)}${r.source && r.state !== 'blocked' ? ' · ' + esc(r.source) : ''}</div>`; }
+    html += `<a class="row ${esc(r.state)}" href="/?pane=${encodeURIComponent(r.id)}">
+      <span class="name"><b>${esc(r.name)}</b><span class="state ${esc(r.state)}">${esc(r.state)}</span></span>
+      <div class="what">${esc(r.what)}${r.when ? ' · ' + esc(r.when) : ''}</div></a>`;
+  }
+  $('list').innerHTML = html;
+}
+
+let timer = null;
+async function tick() {
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    render(await r.json());
+    $('when').textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (err) {
+    $('conn').className = 'dot off';
+    $('when').textContent = 'cannot reach the office · retrying';
+  }
+  clearTimeout(timer);
+  if (!document.hidden) timer = setTimeout(tick, 4000);   // a backgrounded phone should not keep polling
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+tick();
+</script>
+</body>
+</html>

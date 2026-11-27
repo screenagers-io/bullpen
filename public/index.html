@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bullpen</title>
 <link href="./vendor/fonts.css" rel="stylesheet">
+<link href="./vendor/xterm/xterm.css" rel="stylesheet">
 <style>
   :root {
     --bg: #f0a63a; --panel: rgba(30, 24, 22, .86); --line: #4a3a34; --text: #f3ede6; --muted: #c2b0a5;
@@ -116,9 +117,22 @@
   #rename .avatars .nm small { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #rename .sw span { width: 11px; height: 18px; display: block; }
   #rename .field { margin-bottom: 12px; }
+  #wt { position: fixed; left: 12px; right: 344px; bottom: 12px; height: 46vh; min-height: 220px; background: #0f0f10; border: 1px solid var(--line); border-radius: 10px; display: none; flex-direction: column; overflow: hidden; z-index: 30; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+  #wt.open { display: flex; }
+  #wt.full { top: 68px; height: auto; right: 12px; }
+  body.nopanel #wt { right: 12px; }
+  #wt .th { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+  #wt .th b { letter-spacing: .04em; }
+  #wt .th .st { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #wt .th button { padding: 4px 9px; font-size: 11px; }
+  #wt.drop { outline: 2px dashed var(--gold); outline-offset: -3px; }
+  #wt.drop .tb { opacity: .55; }
+  #wt .tb { flex: 1; padding: 0; min-height: 0; overflow: hidden; }
+  #wt .tb .xterm { height: 100%; padding: 6px 4px 4px 8px; } /* padding lives on the terminal element so the fit addon subtracts it */
   #bar { bottom: 12px; left: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   #bar button { background: var(--panel); border: 1px solid var(--line); padding: 9px 13px; font-size: 12px; display: flex; align-items: center; gap: 7px; }
   #bar button:hover { border-color: var(--gold); color: var(--gold); }
+  #bar button[hidden] { display: none; }                                  /* the rule above would otherwise override the attribute */
   #bar button .plus { font-size: 15px; line-height: 1; opacity: .8; }
   #bar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
   #bar #bBlocked { border-color: var(--blocked); color: var(--blocked); }
@@ -138,8 +152,57 @@
   .ev { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 11px; color: var(--muted); animation: evin .3s ease-out; }
   .ev b { color: var(--text); font-weight: 600; }
   @keyframes evin { from { opacity: 0; transform: translateY(6px); } }
-  @media (max-width: 760px) { #panel, #feed { display: none; } }
+  /* ---- phones. The old rule here hid the agent list outright, which on a phone removed the only way to act
+     on an agent. Now the chrome shrinks to one row top and bottom so the room keeps most of the screen, the
+     list becomes a sheet the List button raises, and everything that was pinned beside a desktop side panel
+     takes the full width instead. */
+  @media (max-width: 760px) {
+    #feed { display: none; }
+    #top { top: max(8px, env(safe-area-inset-top)); left: 8px; right: 8px; gap: 6px; flex-wrap: nowrap; }
+    .brand { padding: 7px 9px; font-size: 10px; gap: 6px; flex: none; }
+    .brand small, #srcs { display: none; }
+    .stats { gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+    .stats::-webkit-scrollbar { display: none; }
+    .stat { padding: 6px 8px; font-size: 0; gap: 5px; flex: none; }     /* the number and its colour say it; the word does not fit */
+    .stat b { font-size: 13px; }
+    .stat:has(#nPanes) { display: none; }
+    .btns { gap: 4px; flex: none; margin-left: 0; }
+    .btns button { padding: 7px 9px; }
+    #bRotate { display: none; }                                             /* a slow orbit on a phone only spends battery */
+    #bar { left: 0; right: 0; bottom: 0; gap: 6px; padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+           flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; background: linear-gradient(transparent, rgba(0,0,0,.2)); }
+    #bar::-webkit-scrollbar { display: none; }
+    #bar button { flex: none; }
+    #bar .sep { display: none; }
+    /* what you reach for on a phone comes first: an agent waiting on you, then the terminal.
+       The rest is a swipe away, and the fade on the right edge says there is more. */
+    #bBlocked { order: -3; } #bTerm { order: -2; } #bNotify { order: -1; }
+    #bar { -webkit-mask-image: linear-gradient(to right, #000 88%, transparent); mask-image: linear-gradient(to right, #000 88%, transparent); }
+    #panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62vh; z-index: 3;
+             border-radius: 14px 14px 0 0; padding: 10px 10px max(10px, env(safe-area-inset-bottom)); box-shadow: 0 -12px 40px rgba(0,0,0,.4); }
+    #panel { background: rgb(24, 19, 17); }                                 /* covering the room, not floating beside it */
+    body:has(#panel:not(.hidden)) #bar { visibility: hidden; }              /* under the sheet it can neither be read nor tapped */
+    #panel::before { content: ''; display: block; width: 40px; height: 4px; margin: 0 auto 8px; border-radius: 2px; background: rgba(255,255,255,.22); }
+    .row { padding: 11px 10px; }
+    #wt, body.nopanel #wt { left: 0; right: 0; bottom: 0; height: 58vh; min-height: 0; border-radius: 12px 12px 0 0; }
+    #wt.full { top: max(8px, env(safe-area-inset-top)); }
+    #menu.open { left: 8px !important; right: 8px; top: auto !important; bottom: max(8px, env(safe-area-inset-bottom)); min-width: 0; }
+    #menu button { padding: 12px; font-size: 14px; }
+    #legend { bottom: calc(66px + env(safe-area-inset-bottom)); left: 8px; right: 8px; max-width: none; }
+    #toast { bottom: calc(72px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+    #follow { top: calc(56px + env(safe-area-inset-top)); left: 8px; }
+    #rename .box { max-height: 88vh; overflow: auto; }
+  }
+  /* ---- fingers rather than a cursor, whatever the screen width: a tablet is wide and still has no hover */
+  @media (hover: none) and (pointer: coarse) {
+    button { min-height: 40px; min-width: 40px; }
+    .row .rn, .ws h3 .rn { opacity: .85; padding: 4px 10px; font-size: 15px; }   /* no hover to reveal them */
+    /* iOS zooms the whole page into any field under 16px when it takes focus */
+    #rename input, #rename select, #rename textarea { font-size: 16px; }
+  }
 </style>
+<script src="./vendor/xterm/xterm.js"></script>
+<script src="./vendor/xterm/addon-fit.js"></script>
 <script type="importmap">
 { "imports": {
   "three": "./vendor/three/build/three.module.js",
@@ -151,7 +214,7 @@
 <canvas id="c"></canvas>
 
 <div id="top" class="hud">
-  <div class="brand"><span class="dot" id="conn"></span> BULLPEN <small id="ver"></small></div>
+  <div class="brand"><span class="dot" id="conn"></span> BULLPEN <small id="ver"></small><small id="srcs" hidden style="margin-left:8px"></small></div>
   <div class="stats">
     <div class="stat"><i style="background:var(--working)"></i><b id="nWorking">0</b> working</div>
     <div class="stat"><i style="background:var(--blocked)"></i><b id="nBlocked">0</b> blocked</div>
@@ -182,12 +245,16 @@
   <button id="bDesign" title="Customize the office">✦ Customize</button>
   <div class="sep"></div>
   <button id="bBlocked" class="none" title="Jump to the next agent waiting on you">⚑ Blocked <b id="blockedN">0</b></button>
+  <button id="bNotify" title="Tell me when an agent needs an answer, even when this tab is in the background">🔔</button>
+  <button id="bLabels" title="Hide the name signs above the desk banks and the desks">🏷</button>
+  <button id="bTerm" title="Herdr's terminal UI, right here in the page" hidden>▣ Terminal</button>
   <button id="bHelp" title="Legend and shortcuts">?</button>
 </div>
 
 <div id="term"><header><b id="termTitle"></b><span id="termSub"></span><button id="termClose">close</button></header><pre id="termBody"></pre></div>
 <div id="toast"></div>
 <div id="menu"></div>
+<div id="wt"><div class="th"><b>HERDR</b><span class="st" id="wtSt">connecting…</span><button id="wtRe" hidden>Reconnect</button><button id="wtUp" title="Upload files into this terminal (or drop them anywhere on it)">⇪ Upload</button><input type="file" id="wtFile" multiple hidden><button id="wtFull" title="Toggle full height">⤢</button><button id="wtX" title="Close (Herdr keeps running)">✕</button></div><div class="tb" id="wtBox"></div></div>
 <button id="follow" class="hud" title="Stop following">◎ following <b></b> <span>· Esc to stop</span></button>
 <div id="rename"><div class="box">
   <h2 id="rnTitle">Rename agent</h2>
@@ -206,6 +273,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createVoxelCharacter, setCharacterOpacity } from './characters/createVoxelCharacter.js';
 import { characters as ROSTER } from './characters/roster.js';
+import { BANTER } from './banter.js';
 
 // ----------------------------------------------------------------- constants
 const STATE = {
@@ -216,7 +284,7 @@ const STATE = {
   unknown: { hex: 0x9ca3af, css: '#9ca3af' },
 };
 const DESK_W = 2.3, BANK_D = 3.0, BANK_PAD = 0.35, BANK_GAP = 1.5, MAX_ROW_W = 16, BANK_COLS = 5, WALL_PAD = 1.0, LOUNGE_D = 7.2, LOUNGE_MIN_W = 13, CORRIDOR_W = 1.8;
-const WALK_SPEED = 2.3, STATE_DWELL = 1.2, IDLE_TO_LOUNGE_MIN = 1, LONG_IDLE_MIN = 30, EASEL_POLL_MS = 2500;   // idle: rest at the desk, then coffee, then a nap
+const WALK_SPEED = 2.3, STATE_DWELL = 1.2, IDLE_TO_LOUNGE_MIN = 1, GAME_CHANCE = 0.45, LONG_IDLE_MIN = 30, EASEL_POLL_MS = 2500;   // idle: rest at the desk, then coffee, then a nap
 // provider brand colours for the mascots and their tags
 const KIND_COLORS = {
   claude: 0xd97757,   // Anthropic clay
@@ -238,6 +306,24 @@ const KIND_COLORS = {
   agy: 0x22c55e,      // Antigravity green
   pi: 0x6366f1, maki: 0xf2c230, qodercli: 0x0891b2, omp: 0xe11d48, mastracode: 0x0ea5e9,
 };
+// ---- the name signs: the project over each desk bank, and the folder over each desk without an agent.
+// Handy when you are finding your way around, in the way once you know it: with a few banks they are
+// most of what you see from a distance. Off is remembered per browser, like the theme, because it is a
+// matter of taste rather than of the office itself.
+let wsLabels = (() => { try { return localStorage.getItem('herdr-office-wslabels') !== '0'; } catch { return true; } })();
+function applyWsLabels() {
+  for (const b of banks.values()) if (b.label) b.label.visible = wsLabels;
+  for (const d of desks.values()) if (d.label) d.label.visible = wsLabels;
+  const btn = $('bLabels');
+  if (btn) { btn.classList.toggle('active', !wsLabels); btn.title = wsLabels ? 'Hide the name signs above the desk banks and the desks' : 'Show the name signs again'; }
+}
+function toggleWsLabels() {
+  wsLabels = !wsLabels;
+  try { localStorage.setItem('herdr-office-wslabels', wsLabels ? '1' : '0'); } catch { /* private mode */ }
+  applyWsLabels();
+  toast(wsLabels ? 'name signs on' : 'name signs off');
+}
+
 const ROOM_HUES = [212, 265, 160, 25, 330, 190, 90];
 const SKIN = [0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524, 0xffdbac, 0xd9a066];
 const HAIR = [0x2b1d14, 0x101010, 0x6b3e1f, 0xc9a24a, 0xd94b3d, 0x4b4b6a, 0xf0f0f0, 0x3e8ed0];
@@ -262,6 +348,10 @@ function box(w, h, d, material, { castShadow = true, receiveShadow = true } = {}
   const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0);
   const m = new THREE.Mesh(g, material); m.castShadow = castShadow; m.receiveShadow = receiveShadow; return m;
 }
+// Name tags, speech bubbles, status icons and signs are read, not seen as part of the room: they skip the
+// depth test and draw after everything else (sorted nearest-last among themselves), so a tag over someone
+// standing by a wall is not cut off by the kanban board behind them, and no glow washes over one.
+const LABEL_ORDER = 10;
 function makeTextSprite(text, { font = '600 30px "IBM Plex Mono", monospace', color = '#f3ede6', bg = 'rgba(27,27,30,0.9)', pad = 14, height = 0.34, border = null, tail = false } = {}) {
   const c = document.createElement('canvas'); const ctx = c.getContext('2d');
   ctx.font = font; const w = Math.ceil(ctx.measureText(text).width) + pad * 2; const h = tail ? 66 : 52;
@@ -271,8 +361,8 @@ function makeTextSprite(text, { font = '600 30px "IBM Plex Mono", monospace', co
   if (border) { ctx.strokeStyle = border; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(1.5, 1.5, c.width - 3, 49, 11); ctx.stroke(); }
   ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText(text, c.width / 2, 27);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.minFilter = THREE.LinearFilter;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sp.scale.set(height * (c.width / h), height, 1); sp.userData.text = text; return sp;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false }));
+  sp.scale.set(height * (c.width / h), height, 1); sp.userData.text = text; sp.renderOrder = LABEL_ORDER; return sp;
 }
 function makeGlyphSprite(glyph, { size = 0.62, bg = 'rgba(255,255,255,0.95)', border = '#1f2937', color = '#111' } = {}) {
   const c = document.createElement('canvas'); c.width = 96; c.height = 96; const ctx = c.getContext('2d');
@@ -281,7 +371,7 @@ function makeGlyphSprite(glyph, { size = 0.62, bg = 'rgba(255,255,255,0.95)', bo
   ctx.fillStyle = bg; ctx.beginPath(); ctx.moveTo(38, 82); ctx.lineTo(48, 94); ctx.lineTo(58, 82); ctx.fill();
   ctx.font = '600 50px "Press Start 2P", "Apple Color Emoji", "Segoe UI Emoji", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.fillText(glyph, 48, 46);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })); sp.scale.set(size, size, 1); return sp;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false })); sp.scale.set(size, size, 1); sp.renderOrder = LABEL_ORDER; return sp;
 }
 
 // ---------------------------------------------------------------------- themes
@@ -385,6 +475,132 @@ const SEAT_LIFT = 0.10;                                    // folded thighs hang
 
 const AVATARS = (() => { try { return JSON.parse(localStorage.getItem('herdr-office-avatars') || '{}'); } catch { return {}; } })();
 function setAvatar(seed, id) { if (id) AVATARS[seed] = id; else delete AVATARS[seed]; try { localStorage.setItem('herdr-office-avatars', JSON.stringify(AVATARS)); } catch { /* private mode */ } }
+// What this server offers beyond the office itself; the web terminal needs python3 and a POSIX system.
+const SERVER = { terminal: false };
+async function loadServerInfo() {
+  wireTerminalUi();
+  try { const v = await (await fetch('/api/version')).json(); SERVER.terminal = !!v.terminal; } catch { /* older server */ }
+  $('bTerm').hidden = !SERVER.terminal || DEMO;
+}
+// ---- web terminal: the Herdr TUI streamed from the server into an xterm.js panel
+const webTerm = { term: null, fit: null, ws: null, open: false, ping: null, source: null };
+window.__webTerm = webTerm; // debug handle
+function termStatus(t) { $('wtSt').textContent = t; }
+// ---- uploads into the terminal's machine: ~/uploads there, then the path typed at the cursor
+const UPLOAD_MAX = 50 * 1024 * 1024;
+const hasFiles = (e) => !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
+const shellPath = (p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);   // quoted only when it has to be
+async function uploadToTerminal(files) {
+  if (!files.length) return;
+  if (DEMO) return toast('demo: uploads need a real server');
+  const before = $('wtSt').textContent; const done = [];
+  for (const [i, f] of files.entries()) {
+    if (f.size > UPLOAD_MAX) { toast(`${f.name} is over 50 MB`); continue; }
+    const label = files.length > 1 ? `${i + 1}/${files.length} ` : '';
+    try {
+      const r = await new Promise((resolve, reject) => {   // XHR, not fetch: fetch cannot report upload progress
+        const x = new XMLHttpRequest();
+        x.open('POST', `/api/upload?name=${encodeURIComponent(f.name)}${webTerm.source ? `&source=${encodeURIComponent(webTerm.source)}` : ''}`);
+        x.setRequestHeader('Content-Type', 'application/octet-stream');
+        x.upload.onprogress = (e) => { if (e.lengthComputable) termStatus(`uploading ${label}${f.name} · ${Math.round((100 * e.loaded) / e.total)}%`); };
+        x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* not JSON */ } if (x.status === 200 && j.path) resolve(j); else reject(new Error(j.error || `HTTP ${x.status}`)); };
+        x.onerror = () => reject(new Error('network error'));
+        x.send(f);
+      });
+      done.push(r.path);
+    } catch (err) { toast(`${f.name}: ${err.message}`); }
+  }
+  termStatus(before);
+  if (!done.length) return;
+  const where = webTerm.source ? `on ${webTerm.source}` : 'on this machine';
+  if (webTerm.term && webTerm.ws && webTerm.ws.readyState === 1) {
+    webTerm.term.paste(done.map(shellPath).join(' ') + ' '); webTerm.term.focus();
+    toast(`uploaded ${done.length} file${done.length > 1 ? 's' : ''} to ~/uploads ${where} · path typed`);
+  } else toast(`uploaded to ${done.join(', ')}`);
+}
+function termFit() { if (webTerm.term && webTerm.open) { try { webTerm.fit.fit(); } catch { /* not laid out yet */ } } }
+function termSendResize() { if (webTerm.ws && webTerm.ws.readyState === 1 && webTerm.term) webTerm.ws.send(JSON.stringify({ type: 'resize', cols: webTerm.term.cols, rows: webTerm.term.rows })); }
+// Output batching. Herdr wraps every repaint in DEC 2026 "synchronized output" (ESC[?2026h … ESC[?2026l);
+// native terminals hold the frame until the closing mark, xterm.js 5.5 does not, and a frame split across
+// socket chunks paints in pieces (visible blink). So: hold bytes while a frame is open, merge whatever
+// arrived within the same animation frame, and hand xterm one write per frame.
+const SYNC_ON = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x68], SYNC_OFF = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x6c];
+function lastIndexOfSeq(buf, seq) { outer: for (let i = buf.length - seq.length; i >= 0; i--) { for (let j = 0; j < seq.length; j++) if (buf[i + j] !== seq[j]) continue outer; return i; } return -1; }
+const termBuf = { parts: [], size: 0, inFrame: false, raf: 0, since: 0 };
+function termQueue(bytes) {
+  termBuf.parts.push(bytes); termBuf.size += bytes.length;
+  const on = lastIndexOfSeq(bytes, SYNC_ON), off = lastIndexOfSeq(bytes, SYNC_OFF);
+  if (on > off) { if (!termBuf.inFrame) termBuf.since = performance.now(); termBuf.inFrame = true; }
+  else if (off >= 0) termBuf.inFrame = false;
+  if (termBuf.inFrame && performance.now() - termBuf.since > 150) termBuf.inFrame = false; // never stall on a lost closing mark
+  if (termBuf.inFrame && termBuf.size < 512 * 1024) return;                                  // wait for the rest of the frame
+  if (!termBuf.raf) termBuf.raf = requestAnimationFrame(termFlush);
+}
+function termFlush() {
+  termBuf.raf = 0;
+  if (!termBuf.parts.length || !webTerm.term) return;
+  const out = new Uint8Array(termBuf.size); let o = 0; for (const p of termBuf.parts) { out.set(p, o); o += p.length; }
+  termBuf.parts = []; termBuf.size = 0; termBuf.inFrame = false;
+  webTerm.term.write(out);
+}
+setInterval(() => { if (termBuf.parts.length && !termBuf.raf && (!termBuf.inFrame || performance.now() - termBuf.since > 150)) termBuf.raf = requestAnimationFrame(termFlush); }, 60); // safety valve
+function termConnect() {
+  if (webTerm.ws && webTerm.ws.readyState <= 1) return;
+  $('wtRe').hidden = true; termStatus('connecting…');
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal${webTerm.source ? `?source=${encodeURIComponent(webTerm.source)}` : ''}`);
+  ws.binaryType = 'arraybuffer'; webTerm.ws = ws;
+  const enc = new TextEncoder();
+  ws.onopen = () => { termStatus(webTerm.source ? `herdr on ${webTerm.source}` : 'herdr'); termFit(); termSendResize(); webTerm.term.focus(); clearInterval(webTerm.ping); webTerm.ping = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' })); }, 25000); };
+  ws.onmessage = (e) => {
+    if (typeof e.data === 'string') { try { const m = JSON.parse(e.data); if (m.type === 'exit') termStatus(m.reason === 'idle' ? 'closed after being idle' : `herdr exited${m.message ? `: ${m.message}` : ''}`); else if (m.type === 'error') termStatus(m.message); } catch { /* ignore */ } return; }
+    termQueue(new Uint8Array(e.data));
+  };
+  ws.onclose = () => { clearInterval(webTerm.ping); if (webTerm.open) { if ($('wtSt').textContent.startsWith('herdr on') || $('wtSt').textContent === 'herdr' || $('wtSt').textContent === 'connecting…') termStatus('disconnected'); $('wtRe').hidden = false; } };
+  ws.onerror = () => termStatus('connection failed');
+  if (!webTerm.term.__wired) { webTerm.term.__wired = true; webTerm.term.onData((d) => { if (webTerm.ws && webTerm.ws.readyState === 1) webTerm.ws.send(enc.encode(d)); }); webTerm.term.onResize(termSendResize); }
+}
+async function openWebTerminal(paneId) {
+  if (DEMO) return toast('demo: the terminal needs a real Herdr behind Bullpen');
+  const sname = sourceOf(paneId);
+  if (sname) { const si = sourceInfo(sname); if (!si || !si.ok) return toast(`${sname} is not connected`); if (si.terminal === false) return toast(`${sname} has no web terminal`); }
+  else if (!SERVER.terminal) return toast('the web terminal is not available here (needs python3 on Linux or macOS)');
+  if ((sname || null) !== webTerm.source && webTerm.ws) { try { webTerm.ws.close(); } catch { /* ignore */ } webTerm.ws = null; if (webTerm.term) webTerm.term.reset(); }
+  webTerm.source = sname || null;
+  if (paneId) { try { await post(`/api/focus?pane=${encodeURIComponent(paneId)}`); } catch { /* still open the terminal */ } }
+  if (!webTerm.term) {
+    webTerm.term = new Terminal({ cursorBlink: false, cursorStyle: 'block', fontFamily: '"IBM Plex Mono", ui-monospace, Menlo, monospace', fontSize: 13, theme: { background: '#0f0f10', foreground: '#e8e6e1', cursor: '#f2c94c', selectionBackground: 'rgba(242,201,76,.25)' }, allowProposedApi: true, scrollback: 2000 });
+    webTerm.fit = new FitAddon.FitAddon(); webTerm.term.loadAddon(webTerm.fit); webTerm.term.open($('wtBox'));
+    new ResizeObserver(() => { termFit(); }).observe($('wtBox'));
+    window.addEventListener('resize', termFit);
+  }
+  $('wt').classList.add('open'); webTerm.open = true;
+  termFit(); termConnect(); setTimeout(() => { termFit(); webTerm.term.focus(); }, 50);
+}
+function closeWebTerminal() { webTerm.open = false; $('wt').classList.remove('open'); if (webTerm.ws) { try { webTerm.ws.close(); } catch { /* ignore */ } } clearInterval(webTerm.ping); }
+function wireTerminalUi() {
+  $('wtX').onclick = closeWebTerminal;
+  $('wtRe').onclick = () => { termConnect(); };
+  $('wtFull').onclick = () => { $('wt').classList.toggle('full'); setTimeout(() => { termFit(); if (webTerm.term) webTerm.term.focus(); }, 30); };
+  for (const id of ['wtFull', 'wtRe', 'wtX', 'wtUp']) $(id).addEventListener('mousedown', (e) => e.preventDefault()); // header buttons never steal focus from the terminal
+  // uploads: the button, or drop files anywhere on the panel -- like dragging a file into a local terminal
+  $('wtUp').onclick = () => $('wtFile').click();
+  $('wtFile').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; uploadToTerminal(files); };
+  const wt = $('wt'); let depth = 0;
+  wt.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; wt.classList.add('drop'); });
+  wt.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  wt.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; wt.classList.remove('drop'); } });
+  wt.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); depth = 0; wt.classList.remove('drop'); uploadToTerminal([...e.dataTransfer.files]); });
+  // a file dropped anywhere else must not make the browser navigate away from the office to show it
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (hasFiles(e)) { e.preventDefault(); if (!webTerm.open) toast('open ▣ Terminal and drop files on it to upload'); } });
+  $('bTerm').onclick = () => (webTerm.open ? closeWebTerminal() : openWebTerminal());
+}
+
+// menu entries: the Herdr TUI in the page when the web terminal is available, the desktop terminal app otherwise
+const herdrOpenItem = (open, paneId) => SERVER.terminal
+  ? { icon: '▣', label: 'Open in Herdr terminal', onClick: () => openWebTerminal(paneId) }
+  : { icon: '❐', label: 'Open Herdr app', onClick: open };
+const herdrExtraItem = () => (SERVER.terminal ? [{ icon: '❐', label: 'Open Herdr app', onClick: () => openInHerdr() }] : []);
 function castFor(seed, kind) {
   const h = hash(seed);
   const chosen = AVATARS[seed] && ROSTER_BY_ID[AVATARS[seed]];
@@ -397,6 +613,12 @@ function castFor(seed, kind) {
 }
 const lerpRot = (part, to, k) => { part.rotation.x = lerp(part.rotation.x, to.x ?? 0, k); part.rotation.y = lerp(part.rotation.y, to.y ?? 0, k); part.rotation.z = lerp(part.rotation.z, to.z ?? 0, k); };
 
+// a DualSense, white wings and a black middle with its blue light bar; held at the hands (HAND_TIP is the
+// hand in an elbow's own frame, where the coffee cup sits)
+const PAD_GEO = (() => { const v = new Vox(0.016); v.box(-5, 0, -2, 11, 2, 4, 0xf4f4f2); v.box(-6, -2, -1, 3, 2, 3, 0xf4f4f2); v.box(4, -2, -1, 3, 2, 3, 0xf4f4f2);
+  v.box(-2, 1, -2, 5, 2, 3, 0x111113); v.box(-2, 2, -3, 5, 1, 1, 0x3b82f6); v.set(3, 2, 0, 0xef4444); v.set(-4, 2, 0, 0x2a2a2e);
+  const g = v.mesh().geometry; g.translate(-0.008, 0, 0); return g; })();
+const HAND_TIP = new THREE.Vector3(0, -0.58, 0.09);
 class Character {
   constructor(seed, kind) {
     this.data = castFor(seed, kind); this.style = { id: this.data.id };
@@ -410,6 +632,7 @@ class Character {
     this.bubble = new THREE.Group(); this.group.add(this.bubble);
     this.chat = null; this.chatT = 0;
     this.pose = 'stand'; this.behaviour = 'rest'; this.seatH = MODEL_HIP; this.t = Math.random() * 10; this.walkPhase = 0; this.dim = 1; this.celebrateAt = -10; this.cupAmount = 0;
+    this.gestureT = 0; this.nodT = 0; this.lookYaw = 0; this.lookYawTo = 0;   // lounge banter, see gossip
   }
   celebrate() { this.celebrateAt = this.t; }
   say(text, seconds = 5) {
@@ -431,7 +654,7 @@ class Character {
       leftArm: { z: Math.sin(t * 1.75) * 0.035 }, rightArm: { z: -Math.sin(t * 1.75) * 0.035 },
       leftElbow: {}, rightElbow: {},
       leftLeg: { x: Math.sin(t * 1.35) * 0.012 }, rightLeg: { x: -Math.sin(t * 1.35) * 0.012 },
-      leftKnee: {}, rightKnee: {}, coffeeCup: {}, rightArmDepth: 0, cup: 0, rootZ: 0,
+      leftKnee: {}, rightKnee: {}, coffeeCup: {}, rightArmDepth: 0, cup: 0, pad: 0, rootZ: 0,
     };
     if (walk) {
       const ph = this.walkPhase, stride = Math.sin(ph) * 0.62;
@@ -482,6 +705,14 @@ class Character {
       T.coffeeCup = { x: lerp(1.05, 0.72, lift) + sip * 0.025, y: lerp(0.45, 0.748, lift), z: lerp(1.15, 1.758, lift) };
       T.cup = 1;
     }
+    if (b === 'play') {                                    // leaning in, a controller in both hands, thumbs going
+      const mash = Math.sin(t * 17) * 0.05, mash2 = Math.sin(t * 15.3 + 1.3) * 0.05, lean = Math.sin(t * 0.9) * 0.08;
+      T.bodyY = -0.05; T.rootZ = -0.035;
+      T.head = { x: 0.04 + Math.sin(t * 2.3) * 0.015, y: lean * 0.6, z: lean };
+      T.leftArm = { x: -0.62, y: lean * 0.5, z: 0.1 }; T.rightArm = { x: -0.62, y: lean * 0.5, z: -0.1 };
+      T.leftElbow = { x: -1.05 + mash, z: -0.3 }; T.rightElbow = { x: -1.05 + mash2, z: 0.3 };
+      T.pad = 1;
+    }
     if (b === 'wave') {                                    // right arm up, hand waving from the elbow
       const w = Math.sin(t * 7);
       T.rightArm = { x: -0.25, z: 2.55 + w * 0.08 }; T.rightElbow = { x: 0, z: 0.35 + w * 0.45 };
@@ -500,6 +731,18 @@ class Character {
     }
     if (b === 'sleep') { T.head = { x: 0.08 }; T.leftArm = { x: -0.15, z: 0.06 }; T.rightArm = { x: -0.15, z: -0.06 }; }
 
+    // ---- lounge banter overlay (see gossip). It sits on top of whatever the behaviour chose, so the
+    // right hand keeps its coffee: the left hand does the talking, the listener nods, and a seated
+    // figure turns its head toward the other one instead of twisting its whole body on the sofa.
+    if (this.gestureT > 0) {
+      this.gestureT -= dt;
+      T.leftArm = { x: -0.55 + Math.sin(t * 3) * 0.12, z: 0.35 }; T.leftElbow = { x: -0.9 + Math.sin(t * 3.4) * 0.25 };
+      T.head = { ...T.head, x: (T.head.x || 0) + Math.sin(t * 5.5) * 0.035 };
+    }
+    if (this.nodT > 0) { this.nodT -= dt; T.head = { ...T.head, x: (T.head.x || 0) + Math.max(0, Math.sin(t * 3.2)) * 0.09 }; }
+    this.lookYaw = lerp(this.lookYaw, this.lookYawTo, Math.min(dt * 4, 1));
+    if (Math.abs(this.lookYaw) > 0.001) T.head = { ...T.head, y: (T.head.y || 0) + this.lookYaw };
+
     // ---- apply
     lerpRot(P.head, T.head, k); lerpRot(P.leftArm, T.leftArm, k); lerpRot(P.rightArm, T.rightArm, k);
     lerpRot(P.leftElbow, T.leftElbow, k); lerpRot(P.rightElbow, T.rightElbow, k);
@@ -508,6 +751,15 @@ class Character {
     P.rightArm.position.z = lerp(P.rightArm.position.z, T.rightArmDepth, k);
     this.cupAmount = lerp(this.cupAmount, T.cup, Math.min(dt * 10, 1));
     P.coffeeCup.visible = this.cupAmount > 0.008; P.coffeeCup.scale.setScalar(0.01 + this.cupAmount * 0.99);
+    this.padAmount = lerp(this.padAmount || 0, T.pad, Math.min(dt * 10, 1));
+    if (this.padAmount > 0.01 || this.pad) {
+      if (!this.pad) { this.pad = new THREE.Mesh(PAD_GEO, VOX_MAT); this.pad.castShadow = false; this.group.add(this.pad); }
+      this.pad.visible = this.padAmount > 0.01; this.pad.scale.setScalar(Math.max(0.01, this.padAmount));
+      if (this.pad.visible) {                                            // between the hands, as of the last frame
+        const a = P.leftElbow.localToWorld(HAND_TIP.clone()), c = P.rightElbow.localToWorld(HAND_TIP.clone());
+        this.group.worldToLocal(a); this.group.worldToLocal(c); this.pad.position.copy(a).add(c).multiplyScalar(0.5); this.pad.rotation.set(-0.7, 0, 0);
+      }
+    }
 
     // root: pose height, lying, and the celebration hop
     const baseY = (sit ? this.seatH + SEAT_LIFT - MODEL_HIP : lie ? this.seatH + 0.12 : 0) + T.bodyY * CHAR_SCALE;
@@ -715,6 +967,58 @@ function voxArtwork(unit = 0.04) {
     v.box(x0 - 3, 0, 0, 3, H, 2, 0x5a3d27); v.box(x0 + W, 0, 0, 3, H, 2, 0x5a3d27);
   });
 }
+// Gallery spots: per spot a black arm out of the wall, a can tipped down at what hangs there with a lit
+// lens, a faint beam and a warm scallop of light on the wall. No real lights -- one per spot would cost
+// every lit surface in the room; this is three draw calls however many spots. Built facing +z with the
+// wall face at z = 0 and centred on x = 0; the caller turns it to its wall. `hy` is the height of the
+// heads, `ty` where they aim, `out` how far the arms reach.
+function gallerySpots(width, hy, ty, { n = Math.max(3, Math.round(width / 0.9)), out = 0.34 } = {}) {
+  const U = 0.025, g = new THREE.Group(); g.name = 'gallery-spots';
+  const tilt = Math.atan2(out, hy - ty), len = Math.hypot(out, hy - ty);
+  const arm = new Vox(U); arm.box(-2, -1, 0, 4, 4, 1, 0x1b1b1e); arm.box(-1, 0, 1, 2, 2, Math.round(out / U) - 1, 0x1b1b1e);
+  const can = new Vox(U); can.cyl(0, 0, 0, 2, 6, 0x1b1b1e); can.cyl(0, -1, 0, 2, 1, 0x2a2a2e); can.cyl(0, -1, 0, 1, 1, 0xfff1c4); can.box(0, 6, 0, 1, 2, 1, 0x1b1b1e);
+  const armG = arm.mesh(NEON_MAT).geometry, canG = can.mesh(NEON_MAT).geometry;
+  const beamG = new THREE.ConeGeometry(0.42, len, 24, 1, true).translate(0, -len / 2, 0).toNonIndexed();   // apex at the lens
+  const scallop = document.createElement('canvas'); scallop.width = 128; scallop.height = 256; const sc = scallop.getContext('2d');
+  sc.scale(1, 2.2); const grad = sc.createRadialGradient(64, 4, 2, 64, 10, 70); grad.addColorStop(0, 'rgba(255,238,200,1)'); grad.addColorStop(1, 'rgba(255,238,200,0)'); sc.fillStyle = grad; sc.fillRect(0, 0, 128, 256 / 2.2);
+  const poolTex = new THREE.CanvasTexture(scallop); poolTex.colorSpace = THREE.SRGBColorSpace;
+  const poolG = new THREE.PlaneGeometry(1.2, 2.2).toNonIndexed();
+  const solid = [], beams = [], pools = [], m = new THREE.Matrix4(), r = new THREE.Matrix4().makeRotationX(tilt);
+  for (let i = 0; i < n; i++) {
+    const x = -width / 2 + ((i + 0.5) * width) / n;
+    solid.push({ geo: armG, matrix: new THREE.Matrix4().makeTranslation(x - U / 2, hy + 3 * U, 0) });
+    const at = new THREE.Matrix4().makeTranslation(x, hy, out);
+    solid.push({ geo: canG, matrix: at.clone().multiply(r).multiply(m.makeTranslation(-U / 2, 0, -U / 2)) });
+    beams.push({ geo: beamG, matrix: at.clone().multiply(r).multiply(m.makeTranslation(0, -U, 0)) });
+    pools.push({ geo: poolG, matrix: new THREE.Matrix4().makeTranslation(x, hy - 1.1, 0.004) });
+  }
+  const glow = (map, opacity) => new THREE.MeshBasicMaterial({ color: 0xfff1c4, map, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  // the beam fades out along its length, so its far end never shows as a rim hanging in the air
+  const fade = document.createElement('canvas'); fade.width = 4; fade.height = 64; const fc = fade.getContext('2d');
+  const fg = fc.createLinearGradient(0, 0, 0, 64); fg.addColorStop(0, 'rgba(255,255,255,1)'); fg.addColorStop(1, 'rgba(255,255,255,0)'); fc.fillStyle = fg; fc.fillRect(0, 0, 4, 64);
+  const solidM = new THREE.Mesh(mergeParts(solid), NEON_MAT), beamM = new THREE.Mesh(mergeParts(beams), glow(new THREE.CanvasTexture(fade), 0.09)), poolM = new THREE.Mesh(mergeParts(pools), glow(poolTex, 0.4));
+  for (const x of [solidM, beamM, poolM]) { x.castShadow = false; x.receiveShadow = false; g.add(x); }
+  return g;                                                                           // sorted by distance like any glow, so a sign in front covers the beams
+}
+// non-indexed geometries with the same attributes, each moved by its matrix, as one geometry
+function mergeParts(parts) {
+  const names = Object.keys(parts[0].geo.attributes), out = Object.fromEntries(names.map((k) => [k, []]));
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const { geo, matrix } of parts) {
+    nm.getNormalMatrix(matrix);
+    for (const k of names) {
+      const a = geo.attributes[k];
+      for (let i = 0; i < a.count; i++) {
+        if (k === 'position') { v.fromBufferAttribute(a, i).applyMatrix4(matrix); out[k].push(v.x, v.y, v.z); }
+        else if (k === 'normal') { v.fromBufferAttribute(a, i).applyMatrix3(nm).normalize(); out[k].push(v.x, v.y, v.z); }
+        else for (let j = 0; j < a.itemSize; j++) out[k].push(a.array[i * a.itemSize + j]);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  for (const k of names) g.setAttribute(k, new THREE.Float32BufferAttribute(out[k], parts[0].geo.attributes[k].itemSize));
+  g.computeBoundingSphere(); return g;
+}
 function makeFrame(seed) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 160; const ctx = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
@@ -864,7 +1168,7 @@ class Desk {
     this.laptop.visible = !this.hasAgent; this.mug.visible = !this.hasAgent; this.kb.visible = this.hasAgent; // the laptop stands where the keyboard is
     if (this.hasAgent) { if (this.label) { this.group.remove(this.label); this.label = null; } return; }
     const labelText = `${p.cwdName}`;
-    if (!this.label || this.label.userData.text !== labelText) { if (this.label) this.group.remove(this.label); this.label = makeTextSprite(labelText, { color: '#d9d4ca', bg: 'rgba(27,27,30,0.7)', height: 0.3 }); this.label.position.set(0, 1.85, -0.1); this.group.add(this.label); }
+    if (!this.label || this.label.userData.text !== labelText) { if (this.label) this.group.remove(this.label); this.label = makeTextSprite(labelText, { color: '#d9d4ca', bg: 'rgba(27,27,30,0.7)', height: 0.3 }); this.label.position.set(0, 1.85, -0.1); this.label.visible = wsLabels; this.group.add(this.label); }
   }
   update(dt, t) {
     this.screen.update(dt, this.state);
@@ -889,15 +1193,128 @@ class Bank {
       const bin = vox(0.08, (v) => { v.cyl(0, 0, 0, 1, 4, 0xd9d4ca); v.set(0, 3, 0, C.paper); }); bin.position.set(w / 2 - 0.25, 0, -d / 2 + 0.5); this.group.add(bin);
       this.plant = voxPlant(true); this.plant.position.set(-w / 2 + 0.35, 0, -d / 2 + 0.45); this.plant.scale.setScalar(0.65); this.group.add(this.plant);
     }
-    if (!this.label || this.label.userData.text !== labelText || this.labelStatus !== status) { if (this.label) this.group.remove(this.label); this.labelStatus = status; const c = STATE[status] ? STATE[status].css : '#8b93a7'; this.label = makeTextSprite(labelText.toUpperCase(), { font: '24px "Press Start 2P", monospace', color: '#1b1b1e', bg: 'rgba(250,248,244,0.95)', height: 0.55, border: c }); this.label.position.set(0, 3.0, -d / 2 + 0.3); this.group.add(this.label); }
+    if (!this.label || this.label.userData.text !== labelText || this.labelStatus !== status) { if (this.label) this.group.remove(this.label); this.labelStatus = status; const c = STATE[status] ? STATE[status].css : '#8b93a7'; this.label = makeTextSprite(labelText.toUpperCase(), { font: '24px "Press Start 2P", monospace', color: '#1b1b1e', bg: 'rgba(250,248,244,0.95)', height: 0.55, border: c }); this.label.position.set(0, 3.0, -d / 2 + 0.3); this.label.visible = wsLabels; this.group.add(this.label); }
   }
   setActivity(n) { if (this.plant) this.plant.scale.setScalar(0.65 + Math.min(0.6, n / 150)); }
   update(dt) { if (!this.placed) { this.group.position.copy(this.targetPos); this.placed = true; } else this.group.position.lerp(this.targetPos, 1 - Math.exp(-6 * dt)); }
 }
 
 // ---------------------------------------------------------------------- office shell
+// ---- the gaming area's TV: a title screen while nobody plays, and while someone does, a five-a-side
+// football match seen from above -- passes, a dribble, shots, a keeper, GOAL!, a scoreboard and a clock.
+// Drawn at ten frames a second on a 96x54 canvas, so it costs next to nothing.
+const GAME_LINES = ['GOOOAL!', 'That was offside!', 'Ref, are you blind?', 'Our keeper is asleep.', 'Tiki-taka!', 'Rematch? Rematch!', 'Lag! I swear, lag!', 'Penalty! Penalty!', 'Who plays next?', 'Skill issue.', 'Stop spamming sprint!'];
+const FB_HOME = [[6, 30], [20, 21], [20, 39], [34, 30], [42, 24]];                    // keeper, two at the back, one in the middle, one up top
+function fbReset(gm, kickTeam) {
+  const fb = gm.fb || (gm.fb = { score: [0, 0], clock: 0, goalT: 0, ftT: 0 });
+  fb.pl = [0, 1].map((tm) => FB_HOME.map(([x, y]) => ({ x: tm ? 96 - x : x, y })));
+  fb.ball = { x: 48, y: 30, fx: 48, fy: 30, tx: 48, ty: 30, k: 1, shot: false };
+  fb.owner = { tm: kickTeam, i: 3 }; fb.pl[kickTeam][3].x = kickTeam ? 50 : 46; fb.hold = 4; fb.passes = 0;
+}
+function drawGamingArea(gm, players) {
+  const g = gm.ctx, f = gm.f;
+  g.font = '8px "Press Start 2P", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  if (!players) {
+    // the title screen: night sky over a floodlit pitch, the title, PRESS X blinking
+    const bg = g.createLinearGradient(0, 0, 0, 54); bg.addColorStop(0, '#0b1020'); bg.addColorStop(1, '#1e3a8a'); g.fillStyle = bg; g.fillRect(0, 0, 96, 54);
+    g.fillStyle = 'rgba(255,255,255,0.7)'; for (const [x, y] of [[8, 5], [21, 11], [37, 4], [60, 8], [74, 3], [88, 12]]) g.fillRect(x, y, 1, 1);
+    for (const x of [10, 86]) { g.fillStyle = '#9ca3af'; g.fillRect(x, 16, 1, 22); g.fillStyle = '#fff7d6'; g.fillRect(x - 2, 14, 5, 2); }   // floodlights
+    for (let x = 0; x < 96; x += 8) { g.fillStyle = (x >> 3) % 2 ? '#2f8f3a' : '#37a045'; g.fillRect(x, 38, 8, 16); }
+    g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(0, 38, 96, 1); g.fillRect(48, 38, 1, 16);
+    g.fillStyle = '#0b0b0d'; g.fillText('KICK OFF', 49, 25); g.fillStyle = '#f2c230'; g.fillText('KICK OFF', 48, 24);
+    if ((f >> 3) % 2) { g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(26, 44, 44, 9); g.fillStyle = '#f4f4f2'; g.fillText('PRESS X', 48, 48.5); }
+    gm.tex.needsUpdate = true; return;
+  }
+  if (!gm.fb) fbReset(gm, 0);
+  const fb = gm.fb;
+  // the pitch: mown stripes, the lines, the goals
+  for (let x = 0; x < 96; x += 8) { g.fillStyle = (x >> 3) % 2 ? '#2f8f3a' : '#37a045'; g.fillRect(x, 8, 8, 46); }
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fillRect(2, 10, 92, 1); g.fillRect(2, 51, 92, 1); g.fillRect(2, 10, 1, 42); g.fillRect(93, 10, 1, 42); g.fillRect(48, 10, 1, 42);
+  g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 1; g.beginPath(); g.arc(48.5, 30.5, 6, 0, Math.PI * 2); g.stroke();
+  g.fillRect(2, 21, 10, 1); g.fillRect(2, 40, 10, 1); g.fillRect(12, 21, 1, 20); g.fillRect(84, 21, 10, 1); g.fillRect(84, 40, 10, 1); g.fillRect(83, 21, 1, 20);
+  g.fillStyle = '#f4f4f2'; g.fillRect(0, 26, 2, 9); g.fillRect(94, 26, 2, 9);
+  // players: yellow against blue, a pixel of head on each
+  fb.pl.forEach((team, tm) => team.forEach((p, i) => {
+    const X = Math.round(p.x), Y = Math.round(p.y);
+    g.fillStyle = i === 0 ? (tm ? '#f59e0b' : '#a855f7') : tm ? '#3b82f6' : '#f2c230'; g.fillRect(X - 1, Y - 1, 3, 3);
+    g.fillStyle = '#f1c9a5'; g.fillRect(X, Y - 2, 1, 1);
+  }));
+  // the ball and its shadow
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(Math.round(fb.ball.x), Math.round(fb.ball.y) + 1, 2, 1);
+  g.fillStyle = '#fff'; g.fillRect(Math.round(fb.ball.x), Math.round(fb.ball.y) - (fb.ball.shot && fb.ball.k < 1 ? 1 : 0), 2, 2);
+  // scoreboard: team colours, the score, the clock
+  g.fillStyle = '#0b0b0d'; g.fillRect(0, 0, 96, 8);
+  g.fillStyle = '#f2c230'; g.fillRect(3, 2, 4, 4); g.fillStyle = '#3b82f6'; g.fillRect(41, 2, 4, 4);
+  g.fillStyle = '#f4f4f2'; g.fillText(`${fb.score[0]}-${fb.score[1]}`, 24, 4.5); g.fillText(`${String(Math.min(90, Math.floor(fb.clock))).padStart(2, '0')}'`, 78, 4.5);
+  if (fb.goalT > 0) { g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(0, 22, 96, 14); g.fillStyle = (f >> 1) % 2 ? '#f2c230' : '#fff'; g.fillText('GOAL!', 48, 29.5); }
+  if (fb.ftT > 0) { g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 22, 96, 14); g.fillStyle = '#fff'; g.fillText('FULL TIME', 48, 29.5); }
+  gm.tex.needsUpdate = true;
+}
+function tickGamingArea(gm, dt) {
+  gm.acc += dt; if (gm.acc < 0.1) return; gm.acc = 0; gm.f++;
+  const gamers = [...agents.values()].filter((a) => a.place === 'game' && a.arrived);
+  const cheer = (line) => { const w = gamers[Math.floor(Math.random() * gamers.length)]; if (w) { w.char.celebrate(); w.char.say(line, 2.5); } };
+  if (gamers.length) {
+    if (!gm.fb) fbReset(gm, 0);
+    const fb = gm.fb, b = fb.ball, rnd = Math.random;
+    if (fb.ftT > 0) { if (--fb.ftT === 0) { fb.score = [0, 0]; fb.clock = 0; fbReset(gm, 0); } }
+    else if (fb.goalT > 0) { if (--fb.goalT === 0) fbReset(gm, fb.lastConceded); }
+    else {
+      fb.clock += 0.45; if (fb.clock >= 90) { fb.ftT = 25; cheer(fb.score[0] === fb.score[1] ? 'A draw. Rematch!' : 'GG!'); }
+      // the ball: in flight until it lands, then whoever is nearest has it -- a pass can be cut out
+      if (b.k < 1) {
+        b.k = Math.min(1, b.k + (b.shot ? 0.34 : 0.2)); b.x = lerp(b.fx, b.tx, b.k); b.y = lerp(b.fy, b.ty, b.k);
+        if (b.k >= 1) {
+          if (b.shot) {
+            const tm = fb.owner.tm, keeper = fb.pl[1 - tm][0];
+            if (rnd() < 0.42) { fb.owner = { tm: 1 - tm, i: 0 }; fb.passes = 0; fb.hold = 3; keeper.x = b.x = tm ? 3 : 93; keeper.y = b.y; }   // saved
+            else { fb.score[tm]++; fb.goalT = 16; fb.lastConceded = 1 - tm; cheer(rnd() < 0.5 ? 'GOOOAL!' : 'GOAL! GOAL! GOAL!'); }
+            b.shot = false;
+          } else if (rnd() < 0.22) {                                                    // cut out: the nearest opponent has it, and the move starts over
+            const opp = 1 - b.to.tm; let bi = 1, bd = 1e9; fb.pl[opp].forEach((p, i) => { const d = Math.hypot(p.x - b.x, p.y - b.y); if (i && d < bd) { bd = d; bi = i; } });
+            fb.owner = { tm: opp, i: bi }; fb.passes = 0; fb.hold = 4 + Math.floor(rnd() * 4);
+          } else { fb.owner = b.to; fb.passes = (fb.passes || 0) + 1; fb.hold = 3 + Math.floor(rnd() * 4); }
+        }
+      } else {
+        const tm = fb.owner.tm, me = fb.pl[tm][fb.owner.i], dir = tm ? -1 : 1, goalX = tm ? 1 : 95;
+        me.x += dir * 2.1; me.y += (30 - me.y) * 0.08 + (rnd() - 0.5) * 1.5; b.x = me.x + dir * 2; b.y = me.y;   // dribbling toward goal
+        const tackler = fb.pl[1 - tm].find((p, i) => i && Math.hypot(p.x - b.x, p.y - b.y) < 2.5);
+        if (tackler && rnd() < 0.08) { fb.owner = { tm: 1 - tm, i: fb.pl[1 - tm].indexOf(tackler) }; fb.passes = 0; fb.hold = 4 + Math.floor(rnd() * 4); }   // a tackle
+        else if (Math.abs(goalX - me.x) < 14 || --fb.hold <= 0) {
+          // a move: a couple of passes forward, then a shot once in range
+          if (Math.abs(goalX - me.x) < 40 && ((fb.passes || 0) >= 2 || Math.abs(goalX - me.x) < 22) && rnd() < 0.85) { Object.assign(b, { fx: b.x, fy: b.y, tx: goalX, ty: 27 + rnd() * 7, k: 0, shot: true }); }
+          else {
+            const mates = fb.pl[tm].map((p, i) => ({ p, i })).filter(({ i }) => i !== fb.owner.i && i !== 0);
+            const ahead = mates.filter(({ p }) => (p.x - me.x) * dir > 2).sort((m1, m2) => (m2.p.x - m1.p.x) * dir);
+            const pick = ahead.length ? ahead[Math.floor(rnd() * Math.min(2, ahead.length))] : mates[Math.floor(rnd() * mates.length)];
+            pick.p.x += dir * 4;                                                          // the runner goes on toward goal
+            Object.assign(b, { fx: b.x, fy: b.y, tx: pick.p.x + dir * 2, ty: pick.p.y, k: 0, shot: false, to: { tm, i: pick.i } });
+          }
+        }
+      }
+      // everyone else: keep shape, shifted toward the ball, and the nearest of each side goes for it
+      const push = (b.x - 48) * 0.45;
+      fb.pl.forEach((team, tm) => {
+        let chaser = -1, cd = 1e9; team.forEach((p, i) => { if (i && !(tm === fb.owner.tm && i === fb.owner.i)) { const d = Math.hypot(p.x - b.x, p.y - b.y); if (d < cd) { cd = d; chaser = i; } } });
+        team.forEach((p, i) => {
+          if (tm === fb.owner.tm && i === fb.owner.i && b.k >= 1) return;
+          const [hx, hy] = FB_HOME[i], dir = tm ? -1 : 1, shape = tm === fb.owner.tm ? 22 : -3;   // the side with the ball pushes up, the other drops off
+          let tx = (tm ? 96 - hx : hx) + (i ? push * 0.3 + dir * shape : dir * Math.max(0, shape) * 0.1), ty = hy + (b.y - 30) * (i ? 0.35 : 0.5);
+          if (i === chaser && tm !== fb.owner.tm) { tx = b.x; ty = b.y; }
+          const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1, sp = i === chaser ? 1.3 : 0.8;
+          p.x += (dx / d) * Math.min(d, sp); p.y += (dy / d) * Math.min(d, sp); p.x = Math.max(3, Math.min(93, p.x)); p.y = Math.max(11, Math.min(50, p.y));
+        });
+      });
+    }
+    gm.talkIn -= 0.1;
+    if (gm.talkIn <= 0) { gm.talkIn = 8 + Math.random() * 12; const a = gamers[Math.floor(Math.random() * gamers.length)]; if (!a.char.chat) a.char.say(GAME_LINES[Math.floor(Math.random() * GAME_LINES.length)], 3); }
+  } else if (gm.fb) gm.fb = null;                                                   // nobody left: the next match starts fresh
+  drawGamingArea(gm, gamers.length);
+}
+
 class Office {
-  constructor() { this.group = new THREE.Group(); this.size = { w: 0, d: 0 }; this.planks = makePlankTexture(); this.stripes = makeStripeTexture(); this.spots = { lounge: [], meeting: [], queue: [], bed: [], door: null, counter: null }; this.corridorX = 0; this.loungeTopZ = 0; this.lastAisleZ = 0; this.sunDir = new THREE.Vector3(-0.3, -0.72, 0.62).normalize(); this.frames = []; this.beamMats = []; this.paneMat = null; this.stripeMat = null; this.mascots = new Map(); this.mascotGroup = null; this.kindsKey = ''; this.easel = null; this.version = 0; this.ox = 0; this.oz = 0; }
+  constructor() { this.group = new THREE.Group(); this.size = { w: 0, d: 0 }; this.planks = makePlankTexture(); this.stripes = makeStripeTexture(); this.spots = { lounge: [], meeting: [], queue: [], bed: [], game: [], door: null, counter: null }; this.game = null; this.corridorX = 0; this.loungeTopZ = 0; this.lastAisleZ = 0; this.sunDir = new THREE.Vector3(-0.3, -0.72, 0.62).normalize(); this.frames = []; this.beamMats = []; this.paneMat = null; this.stripeMat = null; this.mascots = new Map(); this.mascotGroup = null; this.kindsKey = ''; this.easel = null; this.version = 0; this.ox = 0; this.oz = 0; }
   build(w, d, loungeD) {
     if (this.size.w === w && this.size.d === d && this.builtTheme === themeKey) return; this.size = { w, d }; this.builtTheme = themeKey; this.version++; this.planks = makePlankTexture(); this.group.clear();
     const H = 3.4, T = 0.3; const WALL = stdMat(THEME.wall);
@@ -996,21 +1413,31 @@ class Office {
     const door = vox(0.08, (v) => { v.box(0, 0, -8, 4, 29, 16, C.white); v.box(1, 0, -7, 2, 27, 14, C.yellow); v.box(1, 5, -6, 1, 8, 5, 0xd9a920); v.box(1, 15, -6, 1, 8, 5, 0xd9a920); v.set(0, 13, 5, C.chrome); }); door.position.set(doorX, 0, doorZ); this.group.add(door);
     const mat = vox(0.1, (v) => v.roundRect(-5, 0, -4, 10, 8, 2, 0x6b5b52)); mat.position.set(doorX - 0.7, 0.005, doorZ); this.group.add(mat);
     this.spots.door = { x: doorX - 0.5, z: doorZ, yaw: Math.PI / 2 };
+    this.buildGamingArea(mtPos, hx);
     this.corridorX = w / 2 - CORRIDOR_W / 2 - 0.2; this.loungeTopZ = z0 - 0.5;
     // geometry is modelled centred on the origin; pin the back-left corner to (0,0) so the room grows
     // outward instead of sliding sideways, and furniture keeps its world position as workspaces come and go
     this.ox = w / 2; this.oz = d / 2; this.group.position.set(this.ox, 0, this.oz);
-    for (const list of [this.spots.lounge, this.spots.meeting, this.spots.queue, this.spots.bed]) for (const sp of list) {
+    for (const list of [this.spots.lounge, this.spots.meeting, this.spots.queue, this.spots.bed, this.spots.game]) for (const sp of list) {
       sp.x += this.ox; sp.z += this.oz;
       if (sp.via) for (const v of (Array.isArray(sp.via) ? sp.via : [sp.via])) { v.x += this.ox; v.z += this.oz; }
     }
     this.spots.door.x += this.ox; this.spots.door.z += this.oz;
     this.spots.counter.x += this.ox; this.spots.counter.z += this.oz;
+    // where the office cat likes to be (world coordinates): the sun by the window, the lounge rug, the door
+    // mat, beside the sofa, the foot of the bed (a hop up from the floor beside it), and by the gamers
+    const at = (x, z, extra = {}) => ({ x: x + this.ox, z: z + this.oz, ...extra });
+    this.catSpots = [
+      at((wx0 + wx1) / 2, -d / 2 + 0.45, { sleepy: 0.6 }), at(lx + 3.3, z0 + 2.7, { sleepy: 0.4 }), at(doorX - 0.75, doorZ, { sleepy: 0.3 }),
+      at(sofaPos.x + 1.0, sofaPos.z + 0.75), at(bedPos.x + 0.85, bedPos.z + 0.55, { perch: { x: bedPos.x + 0.15 + this.ox, z: bedPos.z + 0.55 + this.oz, y: 0.56 }, sleepy: 0.8 }),
+    ];
+    if (this.gameCatSpot) this.catSpots.push(at(this.gameCatSpot.x, this.gameCatSpot.z, { gaming: true }));
     this.corridorX += this.ox; this.loungeTopZ += this.oz;
-    // a big framed landscape on the left wall, facing the desks
+    // a big framed landscape on the left wall, facing the desks, under picture lights
     const lz = -d / 2 + Math.min(3.6, Math.max(3.0, d * 0.26));
     const art = voxArtwork(0.038); art.rotation.y = Math.PI / 2; art.position.set(-w / 2 + 0.18, 1.15, lz); this.group.add(art);
-    const artLight = new THREE.PointLight(0xffe3b0, 1.0, 6, 2); artLight.position.set(-w / 2 + 1.6, 2.2, lz); this.group.add(artLight);
+    const artW = (ARTWORK.W + 6) * 0.038, artTop = 1.15 + (ARTWORK.H + 3) * 0.038;
+    const aspots = gallerySpots(artW, H - 0.22, artTop - 1.0, { n: 3, out: 0.5 }); aspots.rotation.y = Math.PI / 2; aspots.position.set(-w / 2, 0, lz); this.group.add(aspots);
 
     // landscape outside the platform: a loose ring of trees, bushes and a fallen log
     const ground = new THREE.Group(); ground.position.y = -0.52; this.group.add(ground);
@@ -1055,10 +1482,51 @@ class Office {
     }
     for (const [k, m] of this.mascots) m.active = active.has(k);
   }
+  // ---- gaming area: a PS5 corner for idle agents -- a rug, a TV on a low stand with the console and a
+  // stack of games on it, tower speakers and colour-cycling bias light, two beanbags, a snack table,
+  // a plant and a sign. It takes the open floor between the meeting
+  // table's walkway and the help-desk queue, which is at least 2.25 m wide even in the smallest room.
+  buildGamingArea(mtPos, hx) {
+    this.spots.game = []; this.game = null; this.gameCatSpot = null; this.gameGlow = null;
+    const gl = mtPos.x + 2.75, gr = hx - 0.9; if (gr - gl < 2.1) return;
+    const x0 = (gl + gr) / 2 - 1.05, gz = mtPos.z, g = new THREE.Group(); g.name = 'gaming-area'; this.group.add(g);
+    const put = (m, x, y, z) => { m.position.set(x, y, z); g.add(m); return m; };
+    const rug = put(vox(0.1, (v) => { v.roundRect(0, 0, 0, 22, 22, 3, 0xf2c230); v.roundRect(1, 0, 1, 20, 20, 2, 0x2f2f2f); v.box(3, 0, 10, 16, 1, 1, 0x3a3a42); }), x0 - 0.15, 0.003, gz - 1.1);
+    rug.scale.y = 0.12; rug.castShadow = false;
+    put(vox(0.05, (v) => { v.box(0, 0, 0, 7, 8, 34, 0x2a2a2e); v.box(0, 8, 0, 7, 1, 34, 0x3a3a42); v.box(6, 2, 1, 1, 1, 32, 0xf2c230); }), x0, 0, gz - 0.85);   // TV stand, a yellow line along its face
+    put(vox(0.02, (v) => { v.box(0, 3, 0, 3, 36, 62, 0x111113); v.box(0, 0, 10, 3, 3, 4, 0x111113); v.box(0, 0, 48, 3, 3, 4, 0x111113); }), x0 + 0.12, 0.45, gz - 0.62);   // the TV
+    put(vox(0.02, (v) => { v.box(-1, 0, 3, 7, 1, 7, 0x111113); v.box(1, 1, 1, 3, 19, 11, 0x111113); for (const x of [0, 4]) { v.box(x, 1, 0, 1, 19, 13, 0xf4f4f2); v.box(x, 20, 1, 1, 1, 11, 0xf4f4f2); } v.box(2, 19, 2, 1, 1, 9, 0x3b82f6); }), x0 + 0.1, 0.45, gz + 0.64);   // the PS5, standing on the stand
+    put(vox(0.02, (v) => { [0x2563eb, 0xf4f4f2, 0x2563eb, 0x111113].forEach((c, i) => v.box(0, i, i % 2, 8, 1, 6, c)); }), x0 + 0.08, 0.45, gz - 0.82);   // a stack of games
+    for (const z of [gz - 1.05, gz + 0.85]) put(vox(0.04, (v) => { v.box(0, 0, 0, 5, 18, 5, 0x1b1b1e); v.box(5, 11, 1, 1, 3, 3, 0x3a3a42); v.box(5, 5, 1, 1, 3, 3, 0x3a3a42); v.set(5, 15, 2, 0x6b7280); v.box(5, 1, 1, 1, 1, 3, 0xf2c230); }), x0 + 0.02, 0, z);   // tower speakers either side
+    // bias lighting behind the TV, slowly running through the colours (see update)
+    const halo = document.createElement('canvas'); halo.width = halo.height = 64; const hc = halo.getContext('2d');
+    const hg = hc.createRadialGradient(32, 32, 10, 32, 32, 32); hg.addColorStop(0, 'rgba(255,255,255,1)'); hg.addColorStop(1, 'rgba(255,255,255,0)'); hc.fillStyle = hg; hc.fillRect(0, 0, 64, 64);
+    this.gameGlow = put(new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.15), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(halo), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })), x0 + 0.1, 0.87, gz);
+    this.gameGlow.rotation.y = Math.PI / 2;
+    // a snack table by the players: crisps, two cans, a spare controller
+    put(vox(0.04, (v) => { v.cyl(0, 0, 0, 1, 6, 0x2a2a2e); v.cyl(0, 6, 0, 4, 1, 0x3a3a42); v.cyl(-1, 7, -1, 2, 1, 0xf4f4f2); for (const [x, z] of [[-2, -1], [-1, -2], [0, -1], [-1, 0]]) v.set(x, 8, z, 0xf2a93b); v.cyl(2, 7, 2, 0, 3, 0xf2c230); v.set(2, 10, 2, 0xd4d4d8); v.cyl(-2, 7, 2, 0, 3, 0x3b82f6); v.set(-2, 10, 2, 0xd4d4d8); }), x0 + 1.55, 0, gz + 0.95);
+    const spare = put(new THREE.Mesh(PAD_GEO, VOX_MAT), x0 + 1.6, 0.3, gz + 0.86); spare.rotation.y = 0.6;
+    const plant = voxPlant(false); plant.scale.setScalar(0.8); put(plant, x0 + 2.0, 0, gz - 0.95);
+    const c = document.createElement('canvas'); c.width = 96; c.height = 54;
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
+    const screen = put(new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.64), new THREE.MeshBasicMaterial({ map: tex })), x0 + 0.181, 0.45 + 0.06 + 0.36, gz); screen.rotation.y = Math.PI / 2;
+    const colors = [0xf2c230, 0x8cd26c];                                              // two players: the yellow bag and the light green one
+    for (let i = 0; i < 2; i++) {
+      const z = gz + (i ? 0.36 : -0.36), bx = x0 + 1.55;
+      put(vox(0.06, (v) => { v.ell(0, 3, 0, 5, 3, 5, colors[i]); v.ell(3, 6, 0, 2, 4, 5, colors[i]); }), bx, 0, z);   // seat, and the back rising behind whoever sits
+      this.spots.game.push({ id: `game-${i}`, x: bx, z, yaw: Math.PI / 2, sit: true, seatH: 0.38, via: { x: x0 + 2.35, z } });
+    }
+    const sign = makeTextSprite('GAMING AREA', { font: '22px "Press Start 2P", monospace', color: '#f2c230', bg: '#1b1b1e', height: 0.36 }); put(sign, x0 + 0.15, 1.6, gz);
+    this.game = { ctx: c.getContext('2d'), tex, acc: 0, f: 0, hp: [1, 1], ko: 0, lunge: [0, 0], talkIn: 6 };
+    this.gameCatSpot = { x: x0 + 1.05, z: gz + 1.25 };                               // on the rug's edge, watching the screen
+    drawGamingArea(this.game, 0);
+  }
   update(dt, t) {
     for (const m of this.mascots.values()) { m.group.position.y = damp(m.group.position.y, m.row * 0.7 + 0.08 + (m.active ? Math.abs(Math.sin(t * 4 + m.phase)) * 0.1 : 0), 12, dt); m.body.material = m.active ? VOX_MAT : VOX_DIM; m.label.material.opacity = m.active ? 1 : 0.45; }
     if (this.clock) { const n = new Date(); const sec = n.getSeconds() + n.getMilliseconds() / 1000, min = n.getMinutes() + sec / 60, hr = (n.getHours() % 12) + min / 60; this.secHand.rotation.z = -sec / 60 * Math.PI * 2; this.minHand.rotation.z = -min / 60 * Math.PI * 2; this.hourHand.rotation.z = -hr / 12 * Math.PI * 2; }
     if (this.ledMat) this.ledMat.opacity = 0.75 + Math.sin(t * 1.4) * 0.15;
+    if (this.game) tickGamingArea(this.game, dt);
+    if (this.gameGlow) this.gameGlow.material.color.setHSL((t * 0.05) % 1, 0.85, 0.55);
   }
   // ---- wall ornaments: bunting, clock, kanban, neon, LED strip, vine, coat stand, extinguisher
   buildOrnaments(w, d, z0, H, T) {
@@ -1116,7 +1584,9 @@ class Office {
 
 // ---------------------------------------------------------------------- scene
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+// MSAA only where pixels are coarse. On a retina canvas (pixel ratio 2) it cost ~3-4 ms a frame on an
+// M4 for a picture diff indistinguishable from animation noise; on a 1x screen the edges need it.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: (window.devicePixelRatio || 1) < 1.5, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(THEME.backdrop); scene.fog = new THREE.Fog(THEME.backdrop, 90, 220);
 const persp = new THREE.PerspectiveCamera(32, 1, 0.1, 300); persp.position.set(18, 16, 18);
@@ -1126,7 +1596,10 @@ const controls = new OrbitControls(camera, canvas); controls.enableDamping = tru
 const hemi = new THREE.HemisphereLight(0xfff4e6, 0xb07a4a, 0.85); scene.add(hemi); const amb = new THREE.AmbientLight(0xffffff, 0.22); scene.add(amb);
 const sun = new THREE.DirectionalLight(0xfff0d2, 2.6); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03; sun.shadow.radius = 3; scene.add(sun); scene.add(sun.target);
 const fill = new THREE.DirectionalLight(0xffe9d6, 0.7); fill.position.set(10, 12, 18); scene.add(fill);
-const groundMat = stdMat(THEME.backdrop); const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.52; ground.receiveShadow = true; scene.add(ground);
+// Lambert, not Standard: the ground fills most of the screen, and the physically based shader was
+// ~2 ms a frame of work nobody can see -- paired shots differ by less than animation noise, day and
+// night. It still takes shadows and the time-of-day light; MeshBasic did not, and was wrong at night.
+const groundMat = new THREE.MeshLambertMaterial({ color: THEME.backdrop }); const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), groundMat); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.52; ground.receiveShadow = true; scene.add(ground);
 // a drafting grid on the ground: fine 1 m cells with a stronger line every 5 m, tinted from the backdrop
 const gridFine = new THREE.GridHelper(300, 300); const gridMajor = new THREE.GridHelper(300, 60);
 for (const [g, op, y] of [[gridFine, 0.22, -0.512], [gridMajor, 0.42, -0.510]]) { g.position.y = y; g.material.transparent = true; g.material.opacity = op; g.material.depthWrite = false; scene.add(g); }
@@ -1143,6 +1616,33 @@ function buildComposer() {
 }
 function resize() { const w = window.innerWidth, h = window.innerHeight; renderer.setSize(w, h, false); persp.aspect = w / h; persp.updateProjectionMatrix(); const a = w / h; const s = ortho.top; ortho.left = -s * a; ortho.right = s * a; ortho.updateProjectionMatrix(); if (composer) composer.setSize(w, h); }
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+
+// ---- adaptive resolution. The same office costs 14.7 ms a frame at pixel ratio 2 on an M4 and 10.2 at
+// 1.25, so on a machine that cannot keep up, sharpness is worth less than smoothness. The catch is that
+// with vsync a frame interval reports the DISPLAY, not the work: a healthy 60 Hz frame is 16.7 ms
+// whatever the load, so an absolute "fast enough" threshold would step down once and never recover.
+// The yardstick is therefore the best interval this machine has shown -- effectively its refresh period.
+// Stepping up needs three calm seconds in a row, so a borderline machine settles instead of flickering.
+const DPR_STEPS = (() => { const max = Math.min(2, window.devicePixelRatio || 1); return [...new Set([max, 1.5, 1.25, 1])].filter((v) => v <= max); })();
+let dprIdx = 0, dprBest = Infinity, dprGood = 0, dprAcc = 0, dprFrames = 0, dprHold = 3;
+function dprDecide(avgMs) {
+  if (DPR_STEPS.length < 2) return dprIdx;                       // a 1x screen has nothing to give up
+  dprBest = Math.min(dprBest, Math.max(6, avgMs));
+  const was = dprIdx;
+  if (avgMs > dprBest * 1.4 && dprIdx < DPR_STEPS.length - 1) { dprIdx++; dprGood = 0; }
+  else if (avgMs <= dprBest * 1.08 && dprIdx > 0) { if (++dprGood >= 3) { dprIdx--; dprGood = 0; } }
+  else dprGood = 0;
+  if (dprIdx !== was) { dprHold = 2; renderer.setPixelRatio(DPR_STEPS[dprIdx]); resize(); }
+  return dprIdx;
+}
+function adaptPixelRatio(dt) {
+  if (DPR_STEPS.length < 2) return;
+  if (dprHold > 0) { dprHold -= dt; return; }                    // warm-up, and a pause after each change
+  dprAcc += dt; dprFrames++;
+  if (dprAcc < 1) return;
+  const avg = (dprAcc / dprFrames) * 1000; dprAcc = 0; dprFrames = 0;
+  dprDecide(avg);
+}
 window.addEventListener('resize', resize); resize(); buildComposer();
 function setCamera(iso) { isoMode = iso; camera = iso ? ortho : persp; controls.object = camera; buildComposer(); fitCamera(); }
 
@@ -1194,15 +1694,23 @@ class Agent extends Walker {
   deskSeat() { const s = this.desk.seatWorld(); return { id: 'desk', x: s.x, z: s.z, yaw: 0, sit: true, seatH: s.seatH, aisleZ: this.desk.aisleZ }; }
   idleMinutes() { return this.idleFor != null ? this.idleFor : (this.idleAt != null ? (this.char.t - this.idleAt) / 60 : 0); }
   desiredPlace() {
+    if (DEMO_GAMING && office.spots.game.length && (this.state === 'idle' || this.state === 'done')) return 'game';
     if (this.state === 'blocked') return 'queue';
     if (this.state === 'done') return 'meeting';
-    if (this.state === 'idle') { if (this.longIdle) return 'bed'; return this.idleMinutes() < IDLE_TO_LOUNGE_MIN ? 'desk' : 'lounge'; }  // a breather at the desk first
+    if (this.state === 'idle') {
+      if (this.longIdle) return 'bed';
+      if (this.idleMinutes() < IDLE_TO_LOUNGE_MIN) return 'desk';                     // a breather at the desk first
+      // then, once per idle spell, a coin: coffee in the lounge or a round in the gaming area
+      if (this.leisureKey !== this.idleAt) { this.leisureKey = this.idleAt; this.leisure = office.spots.game.length && Math.random() < GAME_CHANCE ? 'game' : 'lounge'; }
+      return this.leisure;
+    }
     return 'desk';
   }
   behaviourFor() {
     if (!this.arrived) return 'walk';
     if (this.place === 'desk') return this.state === 'working' ? 'type' : 'rest';
     if (this.place === 'lounge') return 'sip';
+    if (this.place === 'game') return 'play';
     if (this.place === 'queue') return world.queue[0] === this ? 'wave' : 'fidget';
     if (this.place === 'meeting') return 'talk';
     if (this.place === 'bed') return 'sleep';
@@ -1223,7 +1731,7 @@ class Agent extends Walker {
     const act = p.activity;
     this.longIdle = !!(act && act.lastTs && Date.now() - Date.parse(act.lastTs) > LONG_IDLE_MIN * 60000);
     this.idleFor = act && act.lastTs ? (Date.now() - Date.parse(act.lastTs)) / 60000 : null;   // minutes since the transcript last moved
-    if (act && act.lastUserPrompt && act.lastUserPrompt.at !== this.lastPromptAt) { const first = this.lastPromptAt === null; this.lastPromptAt = act.lastUserPrompt.at; if (!first) { this.char.say(`“${act.lastUserPrompt.text}”`, 7); feed(`<b>${name}</b> got a new prompt`); } }
+    if (act && act.lastUserPrompt && act.lastUserPrompt.at !== this.lastPromptAt) { const first = this.lastPromptAt === null; this.lastPromptAt = act.lastUserPrompt.at; if (!first) { this.char.say(`“${act.lastUserPrompt.text}”`, 7); feed(`<b>${name}</b> got a new prompt`); this.beginTeleport(); } }
     if (act && act.lastTool && act.lastTool.id !== this.lastToolId) {
       const first = this.lastToolId === null; this.lastToolId = act.lastTool.id;
       if (!first && st === 'working') {
@@ -1249,9 +1757,11 @@ class Agent extends Walker {
   }
   tick(dt) {
     this.dwell += dt;
-    if (this.pendingState !== this.state && this.dwell >= STATE_DWELL) { const prev = this.state; this.state = this.pendingState; if (this.state === 'idle') this.idleAt = this.char.t; if (this.state === 'idle' || this.state === 'done') this.desk.clearPapers(); if (this.state === 'done') this.char.celebrate(); feed(`<b>${esc(this.pane.title || this.pane.cwdName)}</b> ${prev} → ${this.state}`); }
+    if (this.pendingState !== this.state && this.dwell >= STATE_DWELL) { const prev = this.state; this.state = this.pendingState; if (prev === 'idle' && this.state === 'working') this.beginTeleport(); if (this.state === 'blocked' && prev !== 'blocked') notifyBlocked(this); if (this.state === 'idle') this.idleAt = this.char.t; if (this.state === 'idle' || this.state === 'done') this.desk.clearPapers(); if (this.state === 'done') this.char.celebrate(); feed(`<b>${esc(this.pane.title || this.pane.cwdName)}</b> ${prev} → ${this.state}`); }
+    if (this.deskHold > 0) this.deskHold -= dt;
     const want = this.desiredPlace();
-    if (want !== this.requested) world.move(this, want);
+    const held = this.deskHold > 0 && want !== 'desk';                                    // just beamed in: let the state catch up
+    if (want !== this.requested && !(this.tp && this.tp.phase === 'out') && !held) world.move(this, want);   // the teleport moves them itself, once they have gone
     else if (this.place !== this.requested && this.arrived) { this.retryT += dt; if (this.retryT > 15) { this.retryT = 0; if (office.spots[want] && world.free(want, this)) world.move(this, want); } } // wanted spot was full: move only once it frees up
     const g = this.state === 'blocked' ? '?' : this.state === 'done' ? '✓' : (this.place === 'bed' && this.arrived ? '💤' : null);
     if ((this.stateSprite ? this.stateSprite.userData.g : null) !== g) { if (this.stateSprite) { this.char.bubble.remove(this.stateSprite); this.stateSprite = null; } if (g) { this.stateSprite = makeGlyphSprite(g, { bg: g === '?' ? '#fb923c' : g === '✓' ? '#22c55e' : '#e0e7ff', border: g === '?' ? '#7c2d12' : g === '✓' ? '#14532d' : '#3730a3', color: g === '💤' ? '#312e81' : '#fff', size: 0.75 }); this.stateSprite.userData.g = g; this.stateSprite.userData.order = 1; this.stateSprite.userData.hideWithChat = true; this.char.bubble.add(this.stateSprite); } }
@@ -1259,11 +1769,172 @@ class Agent extends Walker {
     this.desk.tapKeys(dt, this.char.behaviour === 'type' ? this.char.tapBeat : null, this.char.tapBurst, this.char.tapReach);
     // queue: shuffle forward as the line moves
     if (this.place === 'queue' && this.arrived) { const idx = world.queue.indexOf(this); const slot = office.spots.queue[Math.min(Math.max(idx, 0), office.spots.queue.length - 1)]; if (slot && (Math.abs(slot.z - this.pos.z) > 0.05 || Math.abs(slot.x - this.pos.x) > 0.05)) { this.spot = slot; this.path = [{ x: slot.x, z: slot.z }]; this.arrived = false; this.char.pose = 'walk'; } }
+    if (this.tp) this.stepTeleport(dt);
     this.step(dt);
     for (const h of this.helpers) { h.step(dt); if (h.arrived) h.char.behaviour = 'talk'; }
   }
-  dispose() { if (this.nameSprite) this.nameSprite.material.map.dispose(); super.dispose(); for (const h of this.helpers) h.dispose(); world.release(this); }
+  // ---- called back to work: idle -> working beams the agent to its desk rather than walking it there.
+  // Only that transition: blocked and done keep their walks, which are part of reading the room.
+  // The squash is applied to char.root, not the agent's group, so the ring and the name label above
+  // it keep their size; the ring is a child of the group, so it follows the agent and dies with it.
+  beginTeleport() {
+    if (this.tp) return;                                  // already on the way; do not restart it mid-flight
+    const away = this.place !== 'desk' || !this.arrived;
+    if (away) this.path.length = 0;                       // caught mid-walk: dissolve where they stand,
+                                                          // rather than sliding on while flattening
+    this.tp = { phase: away ? 'out' : 'in', t: 0, flashOnly: !away };   // already at the desk: just the arrival flash
+    this.teleportRing(true);
+  }
+  teleportRing(on) {
+    if (on && !this.ring) {
+      const mat = () => new THREE.MeshBasicMaterial({ color: STATE.working.hex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      this.ring = new THREE.Group();
+      const disc = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.46, 28), mat());
+      disc.rotation.x = -Math.PI / 2; disc.renderOrder = 2;
+      // a column of light, so the eye reads a beam rather than a figure melting into the sofa
+      const beamGeo = new THREE.CylinderGeometry(0.4, 0.4, 1, 18, 1, true); beamGeo.translate(0, 0.5, 0);
+      const beam = new THREE.Mesh(beamGeo, mat()); beam.material.blending = THREE.AdditiveBlending; beam.renderOrder = 2;
+      this.ring.add(disc, beam); this.ring.userData = { disc, beam };
+      this.group.add(this.ring);
+    }
+    if (this.ring) { this.ring.visible = !!on; if (!on) for (const m of [this.ring.userData.disc, this.ring.userData.beam]) m.material.opacity = 0; }
+  }
+  // The ring sits at the figure's feet, which is the seat when it is sitting: on the floor it would be
+  // under the sofa, which is exactly where it was invisible.
+  showRing(alpha, radius) {
+    if (!this.ring) return;
+    const sp = this.spot, base = sp && (sp.sit || sp.lie) ? (sp.seatH || 0.5) + 0.04 : 0.03;
+    this.ring.position.y = base;
+    const { disc, beam } = this.ring.userData;
+    disc.material.opacity = Math.max(0, alpha); disc.scale.setScalar(radius);
+    beam.material.opacity = Math.max(0, alpha) * 0.5; beam.scale.set(Math.max(0.2, radius * 0.7), 1.1 + radius * 0.5, Math.max(0.2, radius * 0.7));
+  }
+  stepTeleport(dt) {
+    const tp = this.tp, root = this.char.root, OUT = 0.28, IN = 0.4;
+    tp.t += dt;
+    if (tp.phase === 'out') {
+      const k = Math.min(1, tp.t / OUT), e = k * k;                       // squashes faster as it goes
+      root.scale.set(1 + e * 0.25, Math.max(0.02, 1 - e), 1 + e * 0.25);  // flattened, not shrunk -- and not so wide it clips a neighbour
+      this.char.bubble.visible = false;                                   // the name must not hover over an empty spot
+      this.showRing(1 - k * 0.15, 0.6 + k * 1.4);
+      if (k < 1) return;
+      tp.phase = 'in'; tp.t = 0;
+      // The desk, not desiredPlace(): an agent still counted as idle wants the lounge, and would
+      // have been beamed back to the sofa it just left. The hold keeps the state machine from
+      // walking it away again in the next tick, before the new prompt has moved the state on.
+      world.move(this, 'desk'); this.path.length = 0; this.snapToSpot(); this.deskHold = 3;
+      return;
+    }
+    const k = Math.min(1, tp.t / IN), e = 1 - (1 - k) * (1 - k);
+    if (!tp.flashOnly) root.scale.set(1 + (1 - e) * 0.25, Math.max(0.02, e), 1 + (1 - e) * 0.25);
+    this.showRing(1 - k, 2 - k * 1.4);
+    if (k < 1) return;
+    root.scale.set(1, 1, 1); this.char.bubble.visible = true; this.teleportRing(false); this.tp = null;
+  }
+  dispose() { if (this.ring) for (const m of this.ring.children) { m.geometry.dispose(); m.material.dispose(); } if (this.nameSprite) this.nameSprite.material.map.dispose(); super.dispose(); for (const h of this.helpers) h.dispose(); world.release(this); }
 }
+
+// ---- the office cat. A ginger tabby that keeps its own hours: it walks (by the lounge's top edge and
+// the right-hand corridor, like everyone else), then sits and looks about, washes a paw, or curls up and
+// sleeps -- more often in the sun or on the bed. Click it and it meows. It belongs to no pane, so it
+// never shows in the list and nothing waits on it.
+class Cat {
+  constructor() {
+    const g = this.group = new THREE.Group(); g.name = 'office-cat'; scene.add(g);
+    const mat = (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85, flatShading: true });
+    const FUR = mat(0xe8923a), LIGHT = mat(0xf6efe4), STRIPE = mat(0xb9621c), EYE = mat(0x2a1a12), PINK = mat(0xf29aa8);
+    const box = (parent, w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = true; parent.add(b); return b; };
+    this.body = new THREE.Group(); g.add(this.body);
+    box(this.body, 0.16, 0.14, 0.3, FUR, 0, 0, 0); box(this.body, 0.14, 0.03, 0.26, LIGHT, 0, -0.06, 0);
+    for (const z of [-0.07, 0.01, 0.09]) box(this.body, 0.168, 0.146, 0.03, STRIPE, 0, 0.002, z);
+    this.head = new THREE.Group(); this.head.position.set(0, 0.08, -0.19); this.body.add(this.head);
+    box(this.head, 0.15, 0.13, 0.13, FUR, 0, 0, 0); box(this.head, 0.07, 0.05, 0.03, LIGHT, 0, -0.035, -0.075); box(this.head, 0.022, 0.016, 0.012, PINK, 0, -0.012, -0.094);
+    this.eyes = [-1, 1].map((sx) => box(this.head, 0.026, 0.026, 0.01, EYE, sx * 0.036, 0.018, -0.068));
+    for (const sx of [-1, 1]) { box(this.head, 0.045, 0.055, 0.03, FUR, sx * 0.046, 0.088, 0.01); box(this.head, 0.022, 0.03, 0.01, PINK, sx * 0.046, 0.082, -0.006); box(this.head, 0.16, 0.012, 0.006, STRIPE, 0, 0.045, -0.066); }
+    this.legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => {
+      const l = new THREE.Group(); l.position.set(sx * 0.05, -0.05, sz * 0.1); this.body.add(l);
+      box(l, 0.045, 0.13, 0.045, FUR, 0, -0.065, 0); box(l, 0.048, 0.025, 0.052, LIGHT, 0, -0.12, -0.004); l.userData.front = sz < 0; return l;
+    });
+    this.tail = []; let parent = this.body;
+    for (let i = 0; i < 3; i++) { const s = new THREE.Group(); s.position.set(0, i ? 0 : 0.04, i ? 0.09 : 0.15); parent.add(s); box(s, 0.042, 0.042, 0.1, i === 2 ? STRIPE : FUR, 0, 0, 0.045); this.tail.push(s); parent = s; }
+    this.pos = new THREE.Vector3(); this.y = 0; this.yaw = 0; this.path = []; this.mode = 'rest'; this.act = 'sit'; this.restT = 2; this.t = Math.random() * 10; this.phase = 0;
+    this.spot = null; this.version = -1; this.bubble = null; this.bubbleT = 0; this.hopT = 0;
+  }
+  // along the lounge's top edge, and through the right-hand corridor to get to the back of the room
+  routeTo(spot) {
+    const p = this.pos, front = office.loungeTopZ, cx = office.corridorX, inFront = (z) => z > front - 0.3;
+    const pts = [{ x: p.x, z: front }];
+    if (inFront(spot.z)) pts.push({ x: spot.x, z: front });
+    else { pts.push({ x: cx, z: front }, { x: cx, z: spot.z }); }
+    pts.push({ x: spot.x, z: spot.z });
+    if (!inFront(p.z)) pts.unshift({ x: cx, z: p.z }, { x: cx, z: front });
+    this.path = pts; this.spot = spot; this.mode = this.y > 0.05 ? 'down' : 'walk'; this.hopT = 0;
+  }
+  pickSpot() {
+    const spots = office.catSpots || []; if (!spots.length) return;
+    const gaming = [...agents.values()].some((a) => a.place === 'game' && a.arrived);
+    const choices = spots.filter((s) => s !== this.spot && (!s.gaming || gaming));
+    const next = gaming && Math.random() < 0.35 ? (choices.find((s) => s.gaming) || choices[0]) : choices[Math.floor(Math.random() * choices.length)];
+    if (next) this.routeTo(next);
+  }
+  settle() {
+    const s = this.spot || {}; const r = Math.random();
+    this.act = r < (s.sleepy || 0.2) ? 'sleep' : r < (s.sleepy || 0.2) + 0.25 ? 'groom' : 'sit';
+    this.restT = this.act === 'sleep' ? 25 + Math.random() * 45 : 6 + Math.random() * 12;
+    if (s.gaming) { this.act = 'sit'; const seats = office.spots.game; if (seats.length) { const tx = seats[0].x - 1.4, tz = (seats[0].z + seats[seats.length - 1].z) / 2; this.yaw = Math.atan2(-(tx - this.pos.x), -(tz - this.pos.z)); } }   // watching the screen
+    this.mode = 'rest';
+  }
+  meow() { this.say('meow', 1.6); this.hopT = 0.01; if (this.mode === 'rest' && this.act === 'sleep') { this.act = 'sit'; this.restT = 4; } }
+  say(text, secs) {
+    if (this.bubble) { this.group.remove(this.bubble); this.bubble.material.map.dispose(); }
+    this.bubble = makeTextSprite(text, { font: '600 26px "IBM Plex Mono", monospace', bg: 'rgba(250,248,244,0.96)', color: '#1b1b1e', height: 0.2, tail: true });
+    this.bubble.position.set(0, 0.62, 0); this.group.add(this.bubble); this.bubbleT = secs;
+  }
+  update(dt) {
+    this.t += dt; const t = this.t;
+    if (this.version !== office.version) {                                          // new room: start somewhere sensible
+      this.version = office.version; const s = (office.catSpots || [])[1]; if (!s) return;
+      this.pos.set(s.x, 0, s.z); this.y = 0; this.spot = s; this.settle();
+    }
+    const walkTo = (q, speed) => { const dx = q.x - this.pos.x, dz = q.z - this.pos.z, d = Math.hypot(dx, dz); if (d < 0.02) return true; const step = Math.min(d, speed * dt); this.pos.x += (dx / d) * step; this.pos.z += (dz / d) * step; this.yaw = dampAngle(this.yaw, Math.atan2(-dx, -dz), 10, dt); return d - step < 0.02; };
+    if (this.mode === 'walk') {
+      this.phase += dt * 11;
+      if (walkTo(this.path[0], 0.95)) { this.path.shift(); if (!this.path.length) { if (this.spot.perch) { this.mode = 'up'; this.hopT = 0; } else this.settle(); } }
+    } else if (this.mode === 'up' || this.mode === 'down') {                        // a hop onto the perch, or off it
+      this.hopT += dt / 0.45; const k = Math.min(1, this.hopT), pr = this.spot.perch, from = this.mode === 'up' ? this.spot : pr, to = this.mode === 'up' ? pr : this.path[0] || this.spot;
+      if (this.mode === 'down') { const lastPerch = this.lastPerch; if (lastPerch) { this.pos.x = lerp(lastPerch.x, lastPerch.fx, k); this.pos.z = lerp(lastPerch.z, lastPerch.fz, k); this.y = lastPerch.y * (1 - k) + Math.sin(k * Math.PI) * 0.18; } else this.y = 0; }
+      else { this.pos.x = lerp(from.x, to.x, k); this.pos.z = lerp(from.z, to.z, k); this.y = pr.y * k + Math.sin(k * Math.PI) * 0.18; this.yaw = dampAngle(this.yaw, Math.atan2(-(to.x - from.x), -(to.z - from.z)), 10, dt); }
+      if (k >= 1) { if (this.mode === 'up') { this.lastPerch = { x: pr.x, z: pr.z, y: pr.y, fx: this.spot.x, fz: this.spot.z }; this.settle(); } else { this.y = 0; this.lastPerch = null; this.mode = 'walk'; } }
+    } else {
+      this.restT -= dt; if (this.restT <= 0) this.pickSpot();
+    }
+    if (this.hopT > 0 && this.mode === 'rest') { this.hopT += dt; if (this.hopT > 0.35) this.hopT = 0; }
+    // pose
+    const k = Math.min(1, dt * 8), walk = this.mode !== 'rest', act = walk ? 'walk' : this.act;
+    const B = this.body, H = this.head, L = this.legs, T = this.tail;
+    let by = 0.17, bx = 0, bz = 0, hx = 0, hy = 0;
+    const legX = [0, 0, 0, 0], tailX = [-0.7, -0.35, -0.2]; let tailY = Math.sin(t * 1.6) * 0.3, eye = 1, legS = 1;
+    if (act === 'walk') { const s = Math.sin(this.phase); legX[0] = s * 0.55; legX[3] = s * 0.55; legX[1] = -s * 0.55; legX[2] = -s * 0.55; by = 0.17 + Math.abs(Math.cos(this.phase)) * 0.012; hx = Math.sin(this.phase * 0.5) * 0.04; }
+    if (act === 'sit' || act === 'groom') {
+      bx = 0.62; by = 0.13; bz = 0.03; legX[0] = legX[1] = -0.62; legX[2] = legX[3] = -1.55; tailX[0] = 0.9; tailX[1] = 0.3; tailX[2] = 0.3; tailY = 1.1 + Math.sin(t * 0.8) * 0.15;
+      hx = -0.55; hy = Math.sin(t * 0.37) * 0.5;                                     // head level again, looking about
+      if (act === 'groom') { legX[0] = -1.9; hx = -0.2 + Math.sin(t * 7) * 0.12; hy = 0.25; }
+    }
+    if (act === 'sleep') { by = 0.075; legS = 0.25; hx = 0.25; hy = 0.5; tailX[0] = 0.15; tailX[1] = 0; tailX[2] = 0; tailY = 1.4; eye = 0.15; bx = 0; }
+    const hop = this.hopT > 0 && this.mode === 'rest' ? Math.sin(Math.min(1, this.hopT / 0.35) * Math.PI) * 0.12 : 0;
+    B.rotation.x = lerp(B.rotation.x, bx, k); B.position.y = lerp(B.position.y, by + (act === 'sleep' ? 0 : Math.sin(t * 2.2) * 0.004), k) ; B.position.z = lerp(B.position.z, bz, k);
+    H.rotation.x = lerp(H.rotation.x, hx, k); H.rotation.y = lerp(H.rotation.y, hy, k);
+    L.forEach((l, i) => { l.rotation.x = lerp(l.rotation.x, legX[i], k); l.scale.y = lerp(l.scale.y, legS, k); });
+    T.forEach((s, i) => { s.rotation.x = lerp(s.rotation.x, tailX[i], k); s.rotation.y = lerp(s.rotation.y, i === 0 ? tailY : tailY * 0.3, k); });
+    for (const e of this.eyes) e.scale.y = lerp(e.scale.y, eye, k);
+    this.group.position.set(this.pos.x, this.y + hop, this.pos.z); this.group.rotation.y = this.yaw;
+    // sleeping shows a z; a meow shows its word
+    if (act === 'sleep' && !this.bubble) { this.say('z z', 999); }
+    if (act !== 'sleep' && this.bubble && this.bubbleT > 100) { this.group.remove(this.bubble); this.bubble.material.map.dispose(); this.bubble = null; }
+    if (this.bubble) { this.bubbleT -= dt; this.bubble.position.y = 0.55 + Math.sin(t * 2) * 0.03; if (this.bubbleT <= 0) { this.group.remove(this.bubble); this.bubble.material.map.dispose(); this.bubble = null; } }
+  }
+}
+let cat = null;
 
 const world = {
   queue: [], claims: new Map(), leaving: [],
@@ -1275,7 +1946,7 @@ const world = {
     this.release(agent);
     let spot = null;
     if (place === 'queue') { this.queue.push(agent); spot = office.spots.queue[Math.min(this.queue.length - 1, office.spots.queue.length - 1)]; }
-    else if (place === 'lounge' || place === 'meeting' || place === 'bed') { spot = this.free(place, agent); if (!spot && place === 'bed') { place = 'lounge'; spot = this.free('lounge', agent); } if (spot) this.claims.set(spot.id, agent); }
+    else if (place === 'lounge' || place === 'meeting' || place === 'bed' || place === 'game') { spot = this.free(place, agent); if (!spot && (place === 'bed' || place === 'game')) { place = 'lounge'; spot = this.free('lounge', agent); } if (spot) this.claims.set(spot.id, agent); }
     if (!spot) { place = 'desk'; spot = agent.deskSeat(); }
     agent.place = place; agent.claimed = spot.id;
     agent.routeTo(spot, fromAisle);
@@ -1332,7 +2003,7 @@ function applyState(state) {
     for (const it of r.row) {
       const { ws, idx, panes, cols, w, d } = it; const bx = x + w / 2, bz = z + d / 2;
       let bank = banks.get(ws.id); if (!bank) { bank = new Bank(ws.id, idx); banks.set(ws.id, bank); scene.add(bank.group); }
-      bank.build(w, d, ws.label, ws.agent_status); seenBanks.add(ws.id); bank.targetPos.set(bx + office.ox, 0.01, bz + office.oz); bank.setActivity(panes.reduce((a, p) => a + ((p.activity && p.activity.toolCountInWindow) || 0), 0));
+      bank.build(w, d, ws.source ? `${ws.label} · ${ws.source}` : ws.label, ws.agent_status); seenBanks.add(ws.id); bank.targetPos.set(bx + office.ox, 0.01, bz + office.oz); bank.setActivity(panes.reduce((a, p) => a + ((p.activity && p.activity.toolCountInWindow) || 0), 0));
       const deskRows = Math.ceil(panes.length / cols);
       panes.forEach((p, i) => {
         const col = i % cols, row = Math.floor(i / cols);
@@ -1383,10 +2054,33 @@ function fitCamera() {
 // ------------------------------------------------------------------------ HUD
 const $ = (id) => document.getElementById(id);
 function feed(html) { const f = $('feed'); const el = document.createElement('div'); el.className = 'ev'; el.innerHTML = `<span style="opacity:.6">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span> ${html}`; f.prepend(el); while (f.children.length > 7) f.lastChild.remove(); setTimeout(() => { el.style.transition = 'opacity 1s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 1000); }, 20000); }
+function restoreOffer(session, source) {
+  if (!session || !session.restorable) return '';
+  return `<div style="margin:0 0 12px"><button type="button" data-restore="${esc(source || '')}" style="border-color:var(--gold);color:var(--gold)">↺ Restore last session</button><div style="font-size:11px;margin-top:6px">${session.workspaces} workspace${session.workspaces === 1 ? '' : 's'}, ${session.agents} agent${session.agents === 1 ? '' : 's'} · saved ${ago(session.savedAt)} ago${session.host ? ` on ${esc(session.host)}` : ''}. Agents pick their conversations back up.</div></div>`;
+}
+const restoreSeen = new Map(); // source -> steps already shown in the feed
+async function startRestore(source) {
+  const q = source ? `?source=${encodeURIComponent(source)}` : '';
+  try { const j = await post(`/api/restore${q}`); toast(`restoring ${j.workspaces} workspace${j.workspaces === 1 ? '' : 's'} and ${j.agents} agent${j.agents === 1 ? '' : 's'}${source ? ` on ${source}` : ''}…`); feed(`<b>restore</b> started${source ? ` on ${esc(source)}` : ''}`); restoreSeen.set(source || '', 0); }
+  catch (err) { toast(`restore failed: ${err.message}`); }
+}
+function feedRestoreProgress(state) {
+  const jobs = [[null, state.restore], ...(state.sources || []).map((x) => [x.name, x.restore])];
+  for (const [source, job] of jobs) {
+    if (!job || !restoreSeen.has(source || '')) continue;
+    const seen = restoreSeen.get(source || '');
+    for (const st of job.steps.slice(seen)) feed(`${st.ok ? '✓' : '✗'} ${esc(st.text)}${source ? ` <small>· ${esc(source)}</small>` : ''}`);
+    restoreSeen.set(source || '', job.steps.length);
+    if (!job.running && job.finishedAt && seen < job.steps.length) { toast(job.error ? `restore failed: ${job.error}` : 'session restored'); if (!job.running) restoreSeen.delete(source || ''); }
+  }
+}
 function renderHud(state) {
+  feedRestoreProgress(state);
   if (menuOpen) return; // the panel is rebuilt wholesale; leave it alone while a menu is anchored to a row
   $('conn').className = 'dot ' + (state.herdr.running ? 'on' : 'off');
   $('ver').textContent = state.herdr.running ? `herdr ${state.herdr.version}` : (state.herdr.error ? 'herdr not reachable' : '');
+  const srcs = state.sources || []; const se = $('srcs'); se.hidden = !srcs.length;
+  se.innerHTML = srcs.map((x) => `<span title="${esc(x.ok ? `${x.name}: linked${x.herdr && x.herdr.version ? `, herdr ${x.herdr.version}` : ''}` : `${x.name}: ${x.error || 'unreachable'}`)}" style="color:${x.ok ? 'var(--working)' : 'var(--blocked)'}">${x.ok ? '⇄' : '⇢'} ${esc(x.name)}</span>`).join(' ');
   const panes = state.workspaces.flatMap((w) => w.tabs.flatMap((t) => t.panes));
   const count = (s) => panes.filter((p) => p.agent && p.agent_status === s).length;
   const nb = count('blocked');
@@ -1394,10 +2088,10 @@ function renderHud(state) {
   $('blockedN').textContent = nb; $('bBlocked').classList.toggle('none', nb === 0);
   const panel = $('panel'); let html = '';
   for (const ws of state.workspaces) {
-    html += `<div class="ws"><h3><span class="st ${ws.agent_status}"></span><span class="n">${esc(ws.label)}</span> · ${ws.tabs.length} tabs<button class="rn" data-wsmenu="${ws.id}" title="Workspace actions">⋯</button></h3>`;
+    html += `<div class="ws"><h3><span class="st ${ws.agent_status}"></span><span class="n">${esc(ws.label)}</span>${ws.source ? ` <small style="opacity:.7">· ${esc(ws.source)}</small>` : ''} · ${ws.tabs.length} tabs<button class="rn" data-wsmenu="${ws.id}" title="Workspace actions">⋯</button></h3>`;
     for (const t of ws.tabs) for (const p of t.panes) {
       const act = p.activity; const tool = act && act.lastTool; const st = p.agent ? p.agent_status : 'unknown';
-      const ag = agents.get(p.id); const where = ag ? (ag.arrived ? { desk: ag.state === 'idle' ? 'resting at desk' : 'at desk', lounge: 'in the lounge', queue: `in the help queue (#${world.queue.indexOf(ag) + 1})`, meeting: 'at the meeting table', bed: 'napping (long idle)' }[ag.place] : 'walking…') : '';
+      const ag = agents.get(p.id); const where = ag ? (ag.arrived ? { desk: ag.state === 'idle' ? 'resting at desk' : 'at desk', lounge: 'in the lounge', game: 'in the gaming area 🎮', queue: `in the help queue (#${world.queue.indexOf(ag) + 1})`, meeting: 'at the meeting table', bed: 'napping (long idle)' }[ag.place] : 'walking…') : '';
       const sub = p.agent ? (tool ? `${TOOL_GLYPH[tool.category] || ''} ${TOOL_LABEL[tool.category] || tool.name} ${esc(tool.detail)}` : `${esc(p.cwdName)}`) : `shell · ${esc(p.cwdName)}`;
       const head = p.name ? `${esc(p.name)} <span class="s" style="font-weight:400">· ${esc(p.title || '')}</span>` : esc(p.title || t.label || p.cwdName);
       html += `<div class="row ${p.focused ? 'focused' : ''} ${p.id === followId ? 'following' : ''}" data-pane="${p.id}"><span class="st ${st}"></span><div><div class="t">${head}</div><div class="s">${sub}</div>${where ? `<div class="s">${where}</div>` : ''}</div><div class="k"><b>${p.agent ? st : 'shell'}</b>${tool && tool.at ? ago(tool.at) : ''}<button class="rn" data-menu="${p.id}" title="Actions">⋯</button></div></div>`;
@@ -1405,9 +2099,11 @@ function renderHud(state) {
     html += '</div>';
   }
   if (!state.workspaces.length) html = state.herdr.running
-    ? `<div style="padding:14px;color:var(--muted);line-height:1.6">Herdr is running with no workspaces open.<br><br>Use <b style="color:var(--text)">+ Workspace</b> below to open a folder, then <b style="color:var(--text)">+ Agent</b> to put someone to work in it.</div>`
+    ? `<div style="padding:14px;color:var(--muted);line-height:1.6">Herdr is running with no workspaces open.<br><br>${restoreOffer(state.bullpen && state.bullpen.session, null)}Use <b style="color:var(--text)">+ Workspace</b> below to open a folder, then <b style="color:var(--text)">+ Agent</b> to put someone to work in it.</div>`
     : `<div style="padding:14px;color:var(--muted);line-height:1.6">Cannot reach Herdr.<br><br>${esc(state.herdr.error || 'Is the herdr server running?')}<br><br><button type="button" class="btn" id="pStartHerdr">Start Herdr…</button></div>`;
+  for (const src of state.sources || []) if (src.session && src.session.restorable) html = `<div style="padding:12px 14px;color:var(--muted);line-height:1.6;border-bottom:1px solid var(--line)"><b style="color:var(--text)">${esc(src.name)}</b> is linked with nothing open.<br>${restoreOffer(src.session, src.name)}</div>` + html;
   panel.innerHTML = html;
+  panel.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = () => startRestore(b.dataset.restore || null)));
   const sh = $('pStartHerdr'); if (sh) sh.onclick = openHerdrDown;
 }
 $('panel').addEventListener('click', (e) => {
@@ -1418,8 +2114,17 @@ $('bRotate').onclick = () => { controls.autoRotate = !controls.autoRotate; $('bR
 $('bFit').onclick = () => { stopFollow(); fitCamera(); };
 $('follow').onclick = stopFollow;
 $('bPanel').onclick = () => { $('panel').classList.toggle('hidden'); $('bPanel').classList.toggle('active'); };
+// On a phone the list is a sheet over the room, so it starts lowered -- open, it would cover the office on
+// every visit -- and it lowers itself after you tap an agent, so you can watch the camera go to it.
+const PHONE = window.matchMedia('(max-width: 760px)');
+if (PHONE.matches) { $('panel').classList.add('hidden'); $('bPanel').classList.remove('active'); }
+$('panel').addEventListener('click', (e) => {
+  if (!PHONE.matches || !e.target.closest('.row') || e.target.closest('[data-menu],[data-wsmenu],.rn')) return;
+  $('panel').classList.add('hidden'); $('bPanel').classList.remove('active');
+});
 $('termClose').onclick = () => $('term').classList.remove('open');
 window.addEventListener('keydown', (e) => {
+  if (webTerm.open && e.target && e.target.closest && e.target.closest('#wt')) return; // every key belongs to the Herdr terminal while it has focus
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '');
   if (e.key === 'Escape') { $('term').classList.remove('open'); closeDialog(); closeMenu(); $('legend').classList.remove('open'); stopFollow(); }
   if (typing) return;
@@ -1446,15 +2151,18 @@ function agentPanes() { return latest ? latest.workspaces.flatMap((w) => w.tabs.
 function openNewAgent(intoPane) {
   if (herdrDown()) return openHerdrDown();
   if (!latest) return toast('no session yet');
-  const kinds = (latest.startableKinds && latest.startableKinds.length ? latest.startableKinds : latest.allKinds) || ['claude'];
+  const localKinds = (latest.startableKinds && latest.startableKinds.length ? latest.startableKinds : latest.allKinds) || ['claude'];
+  const kindsFor = (id) => { const sname = sourceOf(id); const si = sname && sourceInfo(sname); return si && si.startableKinds && si.startableKinds.length ? si.startableKinds : localKinds; };
   const ws = latest.workspaces;
   if (!intoPane && !ws.length) return toast('create a workspace first');
   const shell = intoPane ? findPane(intoPane) : null;
+  const firstWs = ws.find((w) => w.focused) || ws[0];
+  const kinds = kindsFor(shell ? intoPane : (firstWs && firstWs.id));
   openDialog(shell ? 'Start an agent here' : 'New agent',
     shell ? `${intoPane} · ${esc(shell.cwd)}` : 'starts a coding agent in a fresh Herdr pane', `
     <div class="row2 field">
       <div><label for="naKind">Agent</label><select id="naKind">${kinds.map((k) => `<option${k === 'claude' ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
-      ${shell ? '' : `<div><label for="naWs">Workspace</label><select id="naWs">${ws.map((w) => `<option value="${w.id}"${w.focused ? ' selected' : ''}>${esc(w.label)}</option>`).join('')}</select></div>`}
+      ${shell ? '' : `<div><label for="naWs">Workspace</label><select id="naWs">${ws.map((w) => `<option value="${w.id}"${w === firstWs ? ' selected' : ''}>${esc(w.label)}${w.source ? ` · ${esc(w.source)}` : ''}</option>`).join('')}</select></div>`}
     </div>
     <div class="field"><label for="naName">Name (optional)</label><input id="naName" type="text" maxlength="32" placeholder="auto, e.g. claude-2" autocomplete="off" spellcheck="false"></div>
     ${shell ? '' : `<label>Placement</label>
@@ -1469,6 +2177,7 @@ function openNewAgent(intoPane) {
       closeDialog(); toast(j.warning ? `${j.name}: ${j.warning}` : `started ${j.name} in ${j.pane}`); feed(`<b>${esc(j.name)}</b> joined the office`);
     } });
   $('rnBody').querySelectorAll('.seg button').forEach((b) => (b.onclick = () => { $('rnBody').querySelectorAll('.seg button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); }));
+  if ($('naWs')) $('naWs').onchange = () => { const ks = kindsFor($('naWs').value); const cur = $('naKind').value; $('naKind').innerHTML = ks.map((k) => `<option${k === (ks.includes(cur) ? cur : 'claude') ? ' selected' : ''}>${esc(k)}</option>`).join(''); const sname = sourceOf($('naWs').value); dialogHint(sname ? `the agent starts on ${sname}, where ${ks.length} agent CLI${ks.length === 1 ? ' is' : 's are'} installed` : `${installed} · a new pane is created, then the agent starts in it`); };
   const n = (latest.startableKinds || []).length, tot = (latest.allKinds || []).length;
   const installed = n ? `${n} of ${tot} agent CLIs are installed here` : 'no agent CLI detected, showing all kinds';
   dialogHint(`${installed} · ${shell ? 'starts in this existing shell, which must be at its prompt' : 'a new pane is created, then the agent starts in it'}`);
@@ -1478,25 +2187,30 @@ function openNewAgent(intoPane) {
 function openNewWorkspace() {
   if (herdrDown()) return openHerdrDown();
   const seen = [...new Set((latest ? latest.workspaces.flatMap((w) => w.tabs.flatMap((t) => t.panes.map((p) => p.cwd))) : []))];
+  const machines = (latest && latest.sources || []).filter((x) => x.ok);
+  const localOk = !latest || !latest.herdr || latest.herdr.running;
   openDialog('New workspace', 'a Herdr workspace rooted at a folder', `
+    ${machines.length ? `<div class="field"><label for="nwSrc">Machine</label><select id="nwSrc">${localOk ? '<option value="">this machine</option>' : ''}${machines.map((m) => `<option value="${esc(m.name)}"${!localOk ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>` : ''}
     <div class="field"><label for="nwCwd">Folder</label><div style="display:flex;gap:8px;align-items:stretch"><input id="nwCwd" type="text" list="nwList" placeholder="~/Development/my-project" autocomplete="off" spellcheck="false" style="flex:1;min-width:0"><button type="button" id="nwBrowse" class="btn" title="Pick the folder with the system dialog" style="white-space:nowrap">Browse…</button></div><datalist id="nwList">${seen.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></div>
     <div class="field"><label for="nwLabel">Label (optional)</label><input id="nwLabel" type="text" maxlength="40" placeholder="defaults to the folder name" autocomplete="off"></div>`,
   { save: 'Create', onSave: async () => {
       const cwd = $('nwCwd').value.trim(); if (!cwd) return dialogError('pick a folder');
       $('rnSave').disabled = true; dialogHint('creating…');
-      await post(`/api/workspace/new?cwd=${encodeURIComponent(cwd)}&label=${encodeURIComponent($('nwLabel').value.trim())}`);
+      const srcQ = $('nwSrc') && $('nwSrc').value ? `&source=${encodeURIComponent($('nwSrc').value)}` : '';
+      await post(`/api/workspace/new?cwd=${encodeURIComponent(cwd)}&label=${encodeURIComponent($('nwLabel').value.trim())}${srcQ}`);
       closeDialog(); toast('workspace created'); feed('a new <b>workspace</b> opened');
     } });
   const inp = $('nwCwd');
   inp.addEventListener('input', async () => {
     const v = inp.value; if (!v.endsWith('/')) return;
-    try { const r = await fetch(`/api/dirs?path=${encodeURIComponent(v)}`); const j = await r.json(); if (j.dirs) { $('nwList').innerHTML = j.dirs.map((d) => `<option value="${esc(d)}">`).join(''); dialogHint(`${j.dirs.length} folders in ${j.path}`); } } catch { /* ignore */ }
+    try { const srcQ = $('nwSrc') && $('nwSrc').value ? `&source=${encodeURIComponent($('nwSrc').value)}` : ''; const r = await fetch(`/api/dirs?path=${encodeURIComponent(v)}${srcQ}`); const j = await r.json(); if (j.dirs) { $('nwList').innerHTML = j.dirs.map((d) => `<option value="${esc(d)}">`).join(''); dialogHint(`${j.dirs.length} folders in ${j.path}`); } } catch { /* ignore */ }
   });
+  if ($('nwSrc')) $('nwSrc').onchange = () => { $('nwList').innerHTML = ''; dialogHint($('nwSrc').value ? `the folder dialog and the workspace open on ${$('nwSrc').value}` : 'type a path (end it with / to list subfolders), or Browse…'); };
   $('nwBrowse').onclick = async () => {
     if (DEMO) return dialogHint('demo: the folder dialog opens on the machine running Bullpen');
     const b = $('nwBrowse'); b.disabled = true; dialogHint('a folder dialog is open on this machine…');
     try {
-      const r = await post('/api/pick-folder');
+      const r = await post(`/api/pick-folder${$('nwSrc') && $('nwSrc').value ? `?source=${encodeURIComponent($('nwSrc').value)}` : ''}`);
       if (r.path) { inp.value = r.path; if (!$('nwLabel').value) $('nwLabel').placeholder = r.path.split(/[\\/]/).filter(Boolean).pop() || 'defaults to the folder name'; dialogHint('folder picked; Create when ready'); }
       else dialogHint('no folder picked');
     } catch (err) { dialogError(err.message); }
@@ -1520,7 +2234,9 @@ function openHerdrDown() {
       closeDialog(); toast(r.already ? 'Herdr is already running' : 'Herdr started'); feed('<b>Herdr</b> server started from Bullpen');
     } });
 }
-const herdrDown = () => !DEMO && latest && latest.herdr && !latest.herdr.running;
+const herdrDown = () => !DEMO && latest && latest.herdr && !latest.herdr.running && !(latest.sources || []).some((x) => x.ok);
+const sourceOf = (id) => { const m = String(id || '').match(/^([a-z0-9][a-z0-9-]{0,15}):w/i); return m ? m[1] : null; };
+const sourceInfo = (name) => (latest && latest.sources || []).find((x) => x.name === name) || null;
 
 // ---- Prompt
 function openPrompt(paneId) {
@@ -1572,9 +2288,10 @@ async function openInHerdr(paneId) {
 
 // ---- dropdown menu
 let menuOpen = false, menuAnchor = null;
+const TOUCH = window.matchMedia('(hover: none) and (pointer: coarse)').matches;   // "right-click" means nothing to a thumb
 function openMenu(anchor, header, items) {
   const el = $('menu');
-  el.innerHTML = `<div class="mh">${header}</div>` + items.map((it, i) => it.sep ? '<div class="sep"></div>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}"><span class="ic">${it.icon || ''}</span>${esc(it.label)}${it.key ? `<span class="k">${esc(it.key)}</span>` : ''}</button>`).join('');
+  el.innerHTML = `<div class="mh">${header}</div>` + items.map((it, i) => it.sep ? '<div class="sep"></div>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}"><span class="ic">${it.icon || ''}</span>${esc(it.label)}${it.key ? `<span class="k">${esc(TOUCH ? ({ 'dbl-click': 'double-tap', 'right-click': 'long-press' }[it.key] || it.key) : it.key)}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.onClick(); }));
   el.classList.add('open'); menuOpen = true;
   if (menuAnchor) menuAnchor.classList.remove('on'); menuAnchor = anchor; anchor.classList.add('on');
@@ -1589,7 +2306,7 @@ $('panel').addEventListener('scroll', () => menuOpen && closeMenu());
 function openAgentMenu(anchor, paneId) {
   const p = findPane(paneId); if (!p) return;
   const common = [
-    { icon: '❐', label: 'Open in Herdr terminal', onClick: () => openInHerdr(paneId) },
+    herdrOpenItem(() => openInHerdr(paneId), paneId), ...herdrExtraItem(),
     { icon: '◎', label: 'Focus in Herdr', onClick: () => { focusPane(paneId); flyTo(paneId); } },
     { icon: '⌕', label: p.agent ? 'Follow in office' : 'Look at in office', onClick: () => (p.agent ? follow(paneId) : (stopFollow(), flyTo(paneId))) },
     { icon: '▤', label: 'Read terminal', key: 'dbl-click', onClick: () => openTerminal(paneId) },
@@ -1612,7 +2329,7 @@ function openWorkspaceMenu(anchor, wsId) {
   const ws = latest && latest.workspaces.find((w) => w.id === wsId); if (!ws) return;
   const panes = ws.tabs.flatMap((t) => t.panes); const running = panes.filter((p) => p.agent).length;
   openMenu(anchor, `<b>${esc(ws.label)}</b><br>${wsId} · ${ws.tabs.length} tabs · ${running} agent${running === 1 ? '' : 's'}`, [
-    { icon: '❐', label: 'Open in Herdr terminal', onClick: () => openInHerdr(panes[0] && panes[0].id) },
+    herdrOpenItem(() => openInHerdr(panes[0] && panes[0].id), panes[0] && panes[0].id), ...herdrExtraItem(),
     { icon: '◎', label: 'Focus in Herdr', onClick: async () => { try { await post(`/api/focus?pane=${encodeURIComponent(panes[0] && panes[0].id)}`); toast(`focused ${ws.label}`); } catch (err) { toast(err.message); } } },
     { icon: '+', label: 'New agent here…', onClick: () => { openNewAgent(); const sel = $('naWs'); if (sel) sel.value = wsId; } },
     { icon: '✎', label: 'Rename workspace…', onClick: () => openRenameWorkspace(wsId) },
@@ -1710,6 +2427,53 @@ function closeWorkspace(wsId) {
 
 // ---- jump to the next blocked agent
 let blockedIdx = 0;
+// ---- notifications: the office is only useful if you know an agent is waiting, and you cannot know
+// that from a tab you are not looking at. Permission is asked on the button, never on load -- browsers
+// ignore an unprompted request anyway, and being asked by a page you just opened is how people learn
+// to say no. Nothing is sent while the tab is visible AND focused: you are already looking.
+const NOTIFY_KEY = 'herdr-office-notify';
+let notifyOn = (() => { try { return localStorage.getItem(NOTIFY_KEY) === '1'; } catch { return false; } })();
+const notifiedAt = new Map();
+function paintNotifyButton() {
+  const b = $('bNotify'); if (!b) return;
+  const supported = 'Notification' in window;
+  const on = supported && notifyOn && Notification.permission === 'granted';
+  b.classList.toggle('active', on);
+  b.textContent = on ? '🔔' : '🔕';
+  b.title = !supported ? 'this browser has no notifications'
+    : on ? 'You will be told when an agent needs an answer. Click to stop.'
+    : 'Tell me when an agent needs an answer, even when this tab is in the background';
+}
+async function toggleNotify() {
+  if (!('Notification' in window)) return toast('this browser has no notifications');
+  if (notifyOn && Notification.permission === 'granted') { notifyOn = false; }
+  else {
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') { paintNotifyButton(); return toast(perm === 'denied' ? 'notifications are blocked for this site in your browser settings' : 'notifications not allowed'); }
+    notifyOn = true;
+  }
+  try { localStorage.setItem(NOTIFY_KEY, notifyOn ? '1' : '0'); } catch { /* private mode */ }
+  paintNotifyButton();
+  toast(notifyOn ? 'you will be told when an agent is blocked' : 'notifications off');
+}
+function notifyBlocked(ag) {
+  if (!notifyOn || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (document.visibilityState === 'visible' && document.hasFocus()) return;   // you are already watching
+  const now = Date.now(); if (now - (notifiedAt.get(ag.id) || 0) < 30000) return;   // one per agent per half minute
+  notifiedAt.set(ag.id, now);
+  const who = (ag.pane && (ag.pane.name || ag.pane.title)) || ag.id;
+  const act = ag.pane && ag.pane.activity;
+  const what = (act && act.lastTool && act.lastTool.detail) || (ag.pane && ag.pane.cwdName) || 'waiting for an answer';
+  try {
+    const n = new Notification(`${who} needs you`, { body: what, tag: `blocked:${ag.id}`, renotify: false });
+    n.onclick = () => { window.focus(); focusPane(ag.id); flyTo(ag.id); n.close(); };
+  } catch { /* some browsers refuse outside a service worker; nothing to do about it here */ }
+}
+$('bNotify').addEventListener('click', toggleNotify);
+paintNotifyButton();
+$('bLabels').addEventListener('click', toggleWsLabels);
+applyWsLabels();
+
 function jumpBlocked() {
   const list = [...agents.values()].filter((a) => a.state === 'blocked');
   if (!list.length) return toast('nobody is blocked');
@@ -1779,9 +2543,28 @@ const ray = new THREE.Raycaster(); const mouse = new THREE.Vector2(); let hoverI
 function pickAt(x, y) { mouse.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera); const list = []; for (const d of desks.values()) list.push(...d.pickables); for (const a of agents.values()) a.group.traverse((o) => { if (o.isMesh) list.push(o); }); const hit = ray.intersectObjects(list, false)[0]; return hit ? hit.object.userData.paneId : null; }
 canvas.addEventListener('pointermove', (e) => { const id = pickAt(e.clientX, e.clientY); if (id !== hoverId) { hoverId = id; canvas.style.cursor = id ? 'pointer' : 'default'; } });
 canvas.addEventListener('pointerdown', (e) => { downAt = performance.now(); downPos = [e.clientX, e.clientY]; });
-canvas.addEventListener('pointerup', (e) => { if (performance.now() - downAt > 350 || Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 6) return; const id = pickAt(e.clientX, e.clientY); if (id) focusPane(id); });
-canvas.addEventListener('dblclick', (e) => { const id = pickAt(e.clientX, e.clientY); if (id) openTerminal(id); });
+canvas.addEventListener('pointerup', (e) => { if (performance.now() - downAt > 350 || Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 6) return; if (cat) { mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera); if (ray.intersectObject(cat.group, true).length) return cat.meow(); } const id = pickAt(e.clientX, e.clientY); if (id) focusPane(id); });
+let lpTimer = null, lpPos = null, lpOpenedAt = 0;   // long-press state, read by dblclick and contextmenu below
+canvas.addEventListener('dblclick', (e) => { if (performance.now() - lpOpenedAt < 900) return; const id = pickAt(e.clientX, e.clientY); if (id) openTerminal(id); });   // not the tail of a long press
+// A long press is the touch version of a right-click. iOS never fires contextmenu for a touch at all, so
+// without this there is no way to reach an agent's menu from the room on a phone. Android does fire it,
+// hence the guard in the handler below against opening the menu twice.
+const menuAnchorAt = (x, y) => ({ getBoundingClientRect: () => ({ right: x + 4, left: x, top: y, bottom: y }), classList: { add() {}, remove() {} } });
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  lpPos = [e.clientX, e.clientY]; clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => {
+    lpTimer = null; const id = pickAt(lpPos[0], lpPos[1]); const p = id && findPane(id);
+    if (!p || !p.agent) return;
+    downAt = 0; lpOpenedAt = performance.now();                 // so lifting the finger is not also a tap
+    openAgentMenu(menuAnchorAt(lpPos[0], lpPos[1]), id);
+    if (navigator.vibrate) navigator.vibrate(12);
+  }, 520);
+});
+canvas.addEventListener('pointermove', (e) => { if (lpTimer && lpPos && Math.hypot(e.clientX - lpPos[0], e.clientY - lpPos[1]) > 8) { clearTimeout(lpTimer); lpTimer = null; } });
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { clearTimeout(lpTimer); lpTimer = null; });
 canvas.addEventListener('contextmenu', (e) => {
+  if (performance.now() - lpOpenedAt < 900) { e.preventDefault(); return; }   // the long press already opened it
   const id = pickAt(e.clientX, e.clientY); if (!id) return; e.preventDefault();
   const p = findPane(id); if (!p || !p.agent) return;
   // anchor the menu to the cursor
@@ -1791,7 +2574,9 @@ canvas.addEventListener('contextmenu', (e) => {
 
 // --------------------------------------------------------------- data source
 const DEMO = new URLSearchParams(location.search).has('demo');
+const DEMO_GAMING = DEMO && new URLSearchParams(location.search).has('gaming');   // ?demo&gaming: everyone idle or done goes to play, to watch the match
 function connect() {
+  loadServerInfo();
   const es = new EventSource('/events');
   es.onmessage = (ev) => { try { applyState(JSON.parse(ev.data)); } catch (err) { console.error(err); } };
   es.onerror = () => { $('conn').className = 'dot off'; $('ver').textContent = 'reconnecting…'; };
@@ -1821,19 +2606,79 @@ setInterval(tickTimeOfDay, 30000);
 
 // --------------------------------------------------------------------- loop
 const clock = new THREE.Clock(); let tickHud = 0; let walkDt = 0; let todApplied = false;
+
+// ---- lounge banter: idle agents who have wandered to the lounge talk to each other, a line at a time
+// from banter.js, turned toward whoever they are talking to. It is decoration and behaves like it:
+// anything real wins. A prompt or a tool call replaces a banter bubble on the spot, a
+// conversation waits rather than talk over one, and it ends the moment either side stops being idle
+// in the lounge. Each agent then rests a while, so the lounge is lively rather than noisy.
+const gossip = {
+  active: null, nextAt: 10, cooldown: new Map(), deck: [],
+  eligible(a, t) {
+    return a.place === 'lounge' && a.arrived && a.state === 'idle' && !a.char.chat && (this.cooldown.get(a.id) || 0) <= t;
+  },
+  draw() {   // shuffled deck: every conversation once before any repeats
+    if (!this.deck.length) { this.deck = BANTER.map((_, i) => i); for (let i = this.deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.deck[i], this.deck[j]] = [this.deck[j], this.deck[i]]; } }
+    return BANTER[this.deck.pop()];
+  },
+  start(a, b, t = clock.elapsedTime, script = this.draw(), { force = false } = {}) {
+    if (Math.random() < 0.5) [a, b] = [b, a];
+    const face = (me, other) => {
+      const want = yawTo(other.pos.x - me.pos.x, other.pos.z - me.pos.z);
+      if (me.spot && (me.spot.sit || me.spot.lie)) { const d = Math.atan2(Math.sin(want - me.yaw), Math.cos(want - me.yaw)); me.char.lookYawTo = Math.max(-0.75, Math.min(0.75, d)); }
+      else me.yaw = want;
+    };
+    face(a, b); face(b, a);
+    this.active = { who: [a, b], script, i: 0, nextLineAt: t + 0.4, waits: 0, force };
+  },
+  end(t) {
+    const g = this.active; if (!g) return; this.active = null;
+    for (const a of g.who) {
+      a.char.gestureT = 0; a.char.nodT = 0; a.char.lookYawTo = 0;
+      if (a.arrived && a.spot && a.place === 'lounge') a.yaw = a.spot.yaw;   // back to the way the spot faces
+      this.cooldown.set(a.id, t + 45 + Math.random() * 60);
+    }
+    this.nextAt = t + 10 + Math.random() * 20;
+  },
+  tick(t) {
+    const g = this.active;
+    if (g) {
+      const still = g.who.every((a) => agents.get(a.id) === a && (g.force || (a.place === 'lounge' && a.arrived && a.state === 'idle')));
+      if (!still) return this.end(t);
+      if (t < g.nextLineAt) return;
+      if (g.i >= g.script.lines.length) return this.end(t);
+      const speaker = g.who[g.i % 2], listener = g.who[(g.i + 1) % 2];
+      if (speaker.char.chat && !speaker.char.chat.userData.banter) { g.nextLineAt = t + 1; if (++g.waits > 8) this.end(t); return; }   // something real is being said
+      const text = g.script.lines[g.i]; const dur = Math.min(4.8, Math.max(2.4, 1.2 + text.length * 0.075));
+      speaker.char.say(text, dur); if (speaker.char.chat) speaker.char.chat.userData.banter = true;
+      speaker.char.gestureT = dur - 0.3; listener.char.nodT = dur - 0.5;
+      g.i++; g.nextLineAt = t + dur + 0.35;
+      return;
+    }
+    if (t < this.nextAt) return;
+    this.nextAt = t + 4;
+    const pool = [...agents.values()].filter((a) => this.eligible(a, t));
+    if (pool.length < 2) return;
+    let best = null;   // the two closest, so nobody shouts across the room
+    for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) { const d = Math.hypot(pool[i].pos.x - pool[j].pos.x, pool[i].pos.z - pool[j].pos.z); if (!best || d < best.d) best = { a: pool[i], b: pool[j], d }; }
+    this.start(best.a, best.b, t);
+  },
+};
 function frame() {
   const raw = clock.getDelta(); const dt = Math.min(0.1, raw); walkDt = Math.min(0.3, raw); const t = clock.elapsedTime;
   for (const b of banks.values()) b.update(dt);
   for (const d of desks.values()) d.update(dt, t);
   for (const a of agents.values()) a.tick(dt);
   for (const c of window.__office ? window.__office.extras : []) c.update(dt); // harness-staged characters
-  world.tickLeaving(dt); office.update(dt, t); trackFollow(dt); if (!todApplied && office.paneMat) { todApplied = true; tickTimeOfDay(); }
+  if (!cat && office.catSpots) cat = new Cat(); if (cat) cat.update(dt);
+  world.tickLeaving(dt); office.update(dt, t); gossip.tick(t); trackFollow(dt); if (!todApplied && office.paneMat) { todApplied = true; tickTimeOfDay(); }
   controls.update(); if (aoMode && composer) composer.render(); else renderer.render(scene, camera);
+  adaptPixelRatio(raw);
   tickHud += dt; if (tickHud > 3 && latest) { tickHud = 0; renderHud(latest); }
   requestAnimationFrame(frame);
 }
 frame();
-window.__office = { agents, world, office, desks, banks, controls, ortho, persp, fitCamera, applyState, state: () => latest, THREE, scene, Character, makeGlyphSprite, makeTextSprite, TOOL_GLYPH, TOOL_LABEL, STATE, extras: [] };
+window.__office = { agents, world, office, desks, banks, controls, ortho, persp, fitCamera, applyState, state: () => latest, THREE, scene, renderer, gossip, dpr: () => ({ steps: DPR_STEPS, idx: dprIdx, current: renderer.getPixelRatio(), best: dprBest }), dprDecide, get cat() { return cat; }, Character, makeGlyphSprite, makeTextSprite, TOOL_GLYPH, TOOL_LABEL, STATE, extras: [] };
 </script>
 </body>
 </html>

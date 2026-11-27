@@ -17,6 +17,8 @@
   "files": [
     "bin/",
     "server.mjs",
+    "ws.mjs",
+    "pty-bridge.py",
     "public/",
     "scripts/vendor.mjs",
     "README.md",
