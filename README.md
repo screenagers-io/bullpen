@@ -52,7 +52,7 @@ The page itself needs no network access: three.js and the two fonts are vendored
 
 Windows support in Herdr itself is in beta; Bullpen's Windows paths were written against Herdr's documentation and have not been exercised on a Windows machine yet, so [issues](https://github.com/screenagers-io/bullpen/issues) are welcome.
 
-**Security note.** The server binds to 127.0.0.1 and refuses POST requests that carry a foreign `Origin` or `Sec-Fetch-Site` header, and any request whose `Host` header does not name the server, so web pages you visit cannot drive your Herdr session through Bullpen. There is no authentication: if you bind to a LAN address with `--host`, anyone on that network can control your agents.
+**Security note.** The server binds to 127.0.0.1 and refuses POST requests that carry a foreign `Origin` or `Sec-Fetch-Site` header, any request whose `Host` header does not name the server, and any web terminal connection that does not come from the Bullpen page itself, so web pages you visit cannot drive your Herdr session through Bullpen. There is no authentication: if you bind to a LAN address with `--host`, anyone on that network can control your agents and open the web terminal, which is a shell on your machine.
 
 One cosy voxel office diorama: everything solid is built from unit cubes with a tiny in-page voxel builder (`Vox`). Walnut plank floor on a dark plinth, beige walls with white cornice and skirting, a bay window with lace valance and sun shafts striping the floor, a gallery wall of botanical prints, wall shelves with plush toys, a lounge with a knit armchair and flowered rug, a meeting table, a help desk, and a mustard backdrop.
 
@@ -67,6 +67,9 @@ The bar along the bottom does real work in Herdr, not just in the view:
 - If Herdr is not running yet, both buttons and the side panel offer **Start Herdr**, which launches `herdr server` headless in the background so workspaces and agents can be created straight away; **Open terminal** opens a terminal running `herdr` instead. Run `herdr` in any terminal later to attach to the same session.
 - **Customize** restyles the office: Warm oak, Nordic, Walnut, Studio, Sakura, Midnight or Linen (warm neutral). The choice is remembered in this browser.
 - **Blocked (n)** appears only when agents are waiting on you and jumps the camera to the next one. `b` does the same.
+- **🔔** turns on browser notifications for when an agent needs an answer. Permission is asked when you click it, never on load, and nothing is sent while you are looking at the tab.
+- **🏷** puts the name signs over the desk banks and spare desks away, and brings them back. Remembered in this browser.
+- **▣ Terminal** opens Herdr's own terminal UI inside the page (see [Web terminal](#web-terminal)).
 - **?** opens the legend and keyboard shortcuts.
 
 Per-item actions live in a **⋯ menu** on each row of the side list, so nothing destructive sits one stray click away:
@@ -105,11 +108,46 @@ Clutter that carries live data:
 - **working** → sits at the desk typing, code scrolls on the monitor, a bubble shows the current tool (📖 read, ✏️ edit, ⚙️ run, 👥 subagent, 💬 question). Edits stack paper on the desk; runs flash the screen.
 - **idle** → stays seated at the desk for the first minute, resting, then walks to the lounge and sits on the sofa or armchair (or stands by the coffee table) sipping coffee. The timer runs from the last activity in the transcript, so an agent that has just finished a turn doesn't leap straight for the coffee machine.
 - **done** → takes a chair at the meeting table with a ✓.
+- **Lounge banter** → two idle agents in the lounge sometimes chat, a line at a time from `public/banter.js`, turned toward each other. Anything real (a prompt, a tool call) interrupts them.
+- **Gaming area** → instead of coffee, an idle agent may take a beanbag in front of the TV, where a five-a-side football match plays while anyone holds a controller.
+- **Back to work** → going from idle to working, or receiving a prompt, beams an agent straight back to its desk instead of making it walk.
+- **The office cat** wanders between the sunny window, the rug, the door mat and the bed, and meows when clicked. It belongs to no pane.
 - **blocked** → walks to the help desk and queues in arrival order. The one at the counter waves with a "?" until you answer; the others fidget in line and shuffle forward.
 - **Sub-agents** → come in through the door, huddle around the parent's desk while they run, then leave.
 - **Chat bubbles** → your new prompts and each tool call appear as fading speech bubbles; an event feed at the bottom-left logs state changes.
 - **Gold ring** on the floor marks the pane that has focus in Herdr.
 - Click a character, desk or list row to **focus that pane in Herdr**; double-click to **read its recent terminal output**.
+
+## Web terminal
+
+**▣ Terminal**, or *Open in Herdr terminal* in any ⋯ menu, opens a panel running the `herdr` client in the page, attached to the same session as every other Herdr window. The server starts it in a pseudo-terminal through `pty-bridge.py` (Python standard library only, so `python3` must be installed) and relays it over a WebSocket; it is available on macOS and Linux. The panel can go full height, keeps the keyboard while it has focus, and closes the client after an hour without input (`BULLPEN_TERMINAL_IDLE_MIN`); Herdr keeps running either way. When the web terminal is available, *Open Herdr app* in the menus still opens the desktop terminal.
+
+**Uploads.** **⇪ Upload** in the panel's header, or dropping files anywhere on the panel, copies them into `~/uploads` on the machine running Herdr and types their paths at the cursor, ready to hand to an agent. A file never replaces another: a second `design.png` arrives as `design (1).png`. The limit is 50 MB per file (`BULLPEN_UPLOAD_MAX_MB`); the folder is `BULLPEN_UPLOAD_DIR`.
+
+## Saved sessions
+
+A reboot ends Herdr's processes, so while Herdr runs Bullpen keeps what it takes to bring the session back: each workspace with its tabs, panes and folders, and each agent's kind, name and session id, in `~/.config/bullpen/session.json` (the folder is `BULLPEN_DATA_DIR`). When Herdr is running with nothing open, the side list offers **Restore last session**; `bullpen restore` does the same from a terminal and prints each step. Workspaces, tabs and panes are recreated, and Claude Code and Codex agents pick their conversations back up; other kinds start fresh in their old place.
+
+## Linked machines
+
+Bullpen can show the agents of another machine you own (a laptop, a build box) in this office, as extra desk banks labelled with that machine's name. Everything works on them as on local ones: prompts, new agents and workspaces, restore, the web terminal and uploads.
+
+Every Bullpen on macOS or Linux listens on a private unix socket (`~/.config/bullpen/link.sock`, mode 0600) that answers only requests carrying its link secret (`~/.config/bullpen/link.secret`, created on first run). `bullpen link` carries that socket to the office machine over SSH:
+
+1. On the machine whose agents you want to see, with Bullpen running, run `bullpen link user@office-host` (needs key-based SSH to the office machine). It prints a `BULLPEN_SOURCES=...` line containing its secret, then keeps a reverse tunnel open from port 4901 on the office machine to the local socket. `--name` sets the label (default `laptop`), `--port` the port.
+2. On the office machine, start Bullpen with that line: `BULLPEN_SOURCES='laptop=http://link:SECRET@127.0.0.1:4901' bullpen`. For several machines, give each its own `--name` and `--port` and join the entries with commas.
+3. To keep the tunnel up across reboots, run `bullpen link user@office-host --install` (a launchd agent on macOS, a `systemd --user` service on Linux); `--uninstall` removes it. When the connection drops it retries after 15 seconds, doubling up to 10 minutes, and only resets once a tunnel has stayed up for two minutes, so an SSH server with fail2ban does not ban you.
+
+Linked machines' banks are laid out in order of name, so desks do not move when one machine answers before another.
+
+## Files from your own terminal
+
+For when you work in your own terminal rather than the page's:
+
+- `bullpen upload <file...> [--to user@host]` copies files into `~/uploads` on the other machine over SSH, with the same never-overwrite naming as the page, prints where each landed and copies the paths to the clipboard.
+- `bullpen download <path...> [--to user@host] [--out DIR]` fetches files back; a second `report.md` arrives as `report (1).md` instead of replacing the first.
+
+Without `--to`, both use the target of this machine's installed `bullpen link` service.
 
 ## Run from this checkout
 
@@ -118,15 +156,17 @@ One click on macOS: open **Bullpen** from `~/Applications` (there is an alias on
 From a terminal:
 
 ```bash
-cd ~/Development/herdr-office
+cd bullpen
 npm run dev          # server + browser; same as: node bin/bullpen.mjs
 npm start            # server only, on http://127.0.0.1:4877
-npm test             # unit tests for the platform helpers
+npm test             # unit and integration tests (no Herdr needed)
 ```
 
-Try it without Herdr: `bullpen --demo` or `http://127.0.0.1:4877/?demo=1`.
+Try it without Herdr: `bullpen --demo` or `http://127.0.0.1:4877/?demo=1`. Add `&gaming` to send every idle agent to the gaming area.
 
-Environment variables: `PORT` (4877), `HOST` (127.0.0.1), `HERDR_BIN` (`herdr`), `POLL_MS` (1000), `BULLPEN_HERDR_STATE` (Herdr's state folder), `CLAUDE_CONFIG_DIR` (`~/.claude`).
+Environment variables: `PORT` (4877), `HOST` (127.0.0.1), `HERDR_BIN` (`herdr`), `POLL_MS` (1000), `BULLPEN_HERDR_STATE` (Herdr's state folder), `CLAUDE_CONFIG_DIR` (`~/.claude`), `BULLPEN_DATA_DIR` (`~/.config/bullpen`, saved sessions), `BULLPEN_SOURCES` (linked machines), `BULLPEN_LINK=0` (no link socket), `BULLPEN_LINK_SOCKET` and `BULLPEN_LINK_SECRET_FILE` (where they live), `BULLPEN_UPLOAD_DIR` (`~/uploads`), `BULLPEN_UPLOAD_MAX_MB` (50), `BULLPEN_TERMINAL_IDLE_MIN` (60).
+
+**On a phone.** `/status` is the office as a plain list, blocked agents first, that loads in a blink and polls every few seconds. The office itself also works on a phone: the room keeps the screen, the list becomes a sheet raised by **List**, the most used buttons come first in the bar, and a long press on a character opens its menu. A phone reaches Bullpen only when it was started with `--host` on an address the phone can see; read the security note above first.
 
 ## How it works
 
