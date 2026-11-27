@@ -292,68 +292,11 @@ const THEMES = {
   studio:  { name: 'Studio',     planks: ['#b4b2ad', '#bcbab5', '#adaba6', '#c2c0bb', '#b8b6b1'], wall: 0xe4e2dd, trim: 0xffffff, plinth: 0x6d6b67, backdrop: 0x7f8c99 },
   sakura:  { name: 'Sakura',     planks: ['#c9a08a', '#d3ab94', '#c29a84', '#dab49d', '#cda58e'], wall: 0xf0e2e2, trim: 0xfff8f6, plinth: 0x8d6a5c, backdrop: 0xe8a0b4 },
   midnight:{ name: 'Midnight',   planks: ['#3d4250', '#454a58', '#393e4b', '#4b5060', '#414654'], wall: 0x4a5062, trim: 0x9aa3b8, plinth: 0x23262f, backdrop: 0x2b3040 },
-  screenagers: { name: 'Screenagers', planks: ['#232323', '#282828', '#1f1f1f', '#2d2d2d', '#262626'], wall: 0x2f2f2f, trim: 0xe3e935, plinth: 0x0d0d0d, backdrop: 0x000000 }, // screenagers.io: black, charcoal #2f2f2f, acid lime #e3e935
   linen:   { name: 'Linen',      planks: ['#c4b8a6', '#cbbfad', '#bdb19f', '#d1c5b3', '#c7bba9'], wall: 0xe9e5de, trim: 0xfbfaf7, plinth: 0x7d7268, backdrop: 0xb8b0a4 }, // warm neutral
 };
 let themeKey = (() => { try { return localStorage.getItem('herdr-office-theme') || 'oak'; } catch { return 'oak'; } })();
 if (!THEMES[themeKey]) themeKey = 'oak';
 let THEME = THEMES[themeKey];
-
-// Screenagers mark, rasterised from Screenagers-logo.svg onto the voxel grid; letters index the brand gradient
-const LOGO = {
-  palette: [0x1eb4b2, 0x48bf98, 0x6cc981, 0x8cd26c, 0xa8d95b, 0xbedf4d, 0xcfe342, 0xdae73a, 0xe1e836, 0xe3e935, 0x231f20],
-  rows: [
-  '.............................................................bdefd',
-  '.......................................................ddcccehjjjd',
-  '.................................................eeeddddcceijjjjj',
-  '..........................................gggfffeeeedddddgjjjjjji',
-  '....................................iiiihhggfffeeeeddddeijjjijjjg',
-  '.............................iiiiiiiiiihgggffffeeeedddfjjjjjjjjjf',
-  '..........................iiiiiiiiiiiihhggffffeeeedddfijijijijije',
-  '................iji......iiiiiiiiiiiihhggffffeeeeeddeiiiijjjjjjje',
-  '..........gghiiiiiij.....iijiiiiiiiihgggffffeeeeeddeiiijiiijijij',
-  '........efgghiiiiijj.....jjjjiiiiihhgggffffeeeeedddgiiiijiijjijj',
-  '.......defghhiiiijij.....jijijiiihhgggffffeeeeeeddeiiiiiiiiiijih',
-  '......cdefghhiiiijjj.....jjiiiiihhgggffffeeeeeedddhiiiiiiiiiiiif',
-  '......cdefghhiiiijjj.....jijiiihggggffffeeeeeddddeiiiiiiiiiiiiif',
-  '.....bcdefghhiiiijjj.....jjjjhhggggffffeeeeeeddddgiiiiiiiiiiiiie',
-  '.....bcdfgghhiiiijjj....ijiihhgggfffffeeeeeedddddiiiiiiiiiiiiiie',
-  '.....bcefgghiiiiijjj....jjihhgggfffffeeeeeddddddeiiiiiiiiiiiiii',
-  '.....bdefghhiiiiijj.....jihhgggffffeeeeeedddddddeiiiiiiiiiiiiii',
-  '.....cdefghhiiiijjj.....hhhgggffffeeeeeeddddddddfiiiiiiiiiiiiig',
-  '....acdefghhiiiiijj.....hgggfffffeeeeeedddddddccgiiiiiiiiiiiiif',
-  '....bcdefghhiiiijjj.....gggffffeeeeeeedddddddccchhhiiiiiiiiiiii',
-  '....bceffghiiiijijj.....ggffffeeeeeeddddddddcccdhhhhhiiiiiiiii',
-  '....bcefgghiiiijjjj....ggffffeeeeeeddddddddddddfhhhhhhiiiiiiii',
-  '....bdefghhiiiijij.....gffffeeeeeedddddd........hhhhhhhhhiiiii',
-  '....cdefghhiiiiijj.....ffffeeeeeee.............hhhhhhhhhhhiiii',
-  '....cdefghhiiiijij.....ffff....................gghhhhhhhhhhhhi',
-  '...bcdefghhiiiijjj.............................gggghhhhhhhhhhh',
-  '...bcdfgghhiiiijjj.............................gggggghhhhhhhh',
-  '...bcefgghiiiiijji....................jj.......gggggggghhhhhh',
-  '...bdefghhiiiiijjj..............ijjjijjjj......ffgggggggghhhh',
-  '...cdefghhiiiijjj........ffggghiiiijjjjjjj....fffffgggggggghh',
-  '...cdefghhiiiiijjfeeeeeefffgghhiijijijijj.....fffffffgggggggg',
-  '..bcdefghhiiiijjidddeeefffgghhiiiiiijjjjj.....eefffffffgggggg',
-  '..bcefgghiiiiiijgddeeeefffgghiiiiiijijjji.....eeeefffffffgggg',
-  '..bcefgghiiiiijjfddeeefffgghhiiiiiijjijjj.....eeeeeeffffffgg',
-  '..bdefghhiiiijijedeeeefffgghiiiiiiiiijijj.....deeeeeefffffff',
-  '..cdefghhiiiijjgddeeefffgghiiiiiiiiiijjjj.....dddeeeeeeeffff',
-  '.bcdefghhiiiijjedeeeefffghhiiiiiiiijijijj....cdddddeeeeeeff',
-  '.bcdefghhiiijigddeeefffgghiiiiiiiiiijijj.....cccdddddeeeeee',
-  '.bcdfgghhiiiijeddeeefffgghiiiiiiiiiiijij.....cccccdddddee',
-  '.bcefgghiiiiifddeeefffgghiiiiiiiiiiiiiji.....bbcccccddd',
-  '.bdefghhiiiigdddeeefffghhiiiiiiiiiiiiiij.......bbc',
-  '.cdefghhiiihdddeeeeffgghiiiiiiiiiiiiiiii',
-  '.cdefghhiihddddeeefffgghhiiiiiiiiiii',
-  'bcdefghhigdddddeeeffgghhhiiiii',
-  'bcefgghheccddddeeeffggh',
-  'bcefggfccccdddee',
-  'bdefecccc',
-  'bcc',
-  '',
-  ],
-};
 
 // ---------------------------------------------------------------------- palette
 const C = { white: 0xf4f2ee, cream: 0xe9e2d3, wall: 0xd8d0bf, dark: 0x2a2a2e, black: 0x1b1b1e, woodDark: 0x5a3a26, wood: 0x8b5e3c, yellow: 0xf2c230, green: 0x5f8f4a, leaf: 0x3f8f4a, leafLight: 0x6fb35a, orange: 0xe8792b, chrome: 0xb8bcc4, paper: 0xfaf8f4, terracotta: 0xc77b4a, mustard: 0xf0a63a, sofa: 0xf2ede4, knit: 0x6f9a5b };
@@ -745,15 +688,31 @@ function makeWallText(text, { height = 0.26, color = '#e3e935', bg = '#24242a', 
   const m = new THREE.Mesh(new THREE.PlaneGeometry(height * (w / h), height), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, transparent: !border }));
   m.castShadow = false; m.receiveShadow = false; return m;
 }
-function voxLogo(unit = 0.04) {
-  const W = Math.max(...LOGO.rows.map((r) => r.length)), H = LOGO.rows.length, x0 = -Math.floor(W / 2);
+// A landscape in voxels for the left wall: dusk sky, a low sun, a mountain range with snow on the high
+// peaks, green hills and a lake catching the light, in a walnut frame. Generated, so there is nothing to
+// keep in sync with an image file. Built facing +z with the picture's bottom centre at the origin.
+const ARTWORK = { W: 60, H: 42 };
+function voxArtwork(unit = 0.04) {
+  const { W, H } = ARTWORK, x0 = -Math.floor(W / 2);
+  const sky = [0xf4b77a, 0xf2c48e, 0xeccfa4, 0xc9d3c8, 0xa3c4d2, 0x82b0cc, 0x6599c0, 0x4f84b2, 0x3e6f9e, 0x31598a];
+  const ridge = (x) => Math.round(22 + 6 * Math.sin(x * 0.23 + 0.4) + 4 * Math.sin(x * 0.081 + 2.1));
+  const hill = (x) => Math.round(13 + 2.5 * Math.sin(x * 0.17 + 1.3) + 1.5 * Math.sin(x * 0.41));
   return vox(unit, (v) => {
-    v.box(x0 - 3, -3, -3, W + 6, H + 6, 3, 0x24242a);                      // dark mounting plate
-    v.box(x0 - 3, -3, -3, W + 6, 1, 4, 0x3a3a42); v.box(x0 - 3, H + 2, -3, W + 6, 1, 4, 0x3a3a42); // lip
-    LOGO.rows.forEach((row, y) => [...row].forEach((ch, x) => {
-      if (ch === '.') return;
-      v.box(x0 + x, H - 1 - y, 0, 1, 1, 3, LOGO.palette[ch.charCodeAt(0) - 97]);
-    }));
+    v.box(x0 - 3, -3, -3, W + 6, H + 6, 3, 0x3a2418);                                  // backing board
+    for (let x = 0; x < W; x++) {
+      for (let y = 0; y < H; y++) {
+        let c = sky[Math.min(sky.length - 1, Math.max(0, Math.floor(((y - 14) / (H - 14)) * sky.length)))];
+        const r = ridge(x), h = hill(x);
+        if (Math.hypot(x - 41, y - 27) < 4.6) c = 0xfff1c4;                            // the sun, low over the ridge
+        if (y < r) c = y >= r - 2 && r > 25 ? 0xf4f2ee : (x + y) % 5 === 0 ? 0x56627f : 0x5f6c8a;
+        if (y < h) c = (x * 3 + y) % 7 === 0 ? 0x4f8a55 : 0x3f7a49;
+        if (y < 7) c = y === 6 || ((x + y * 3) % 9 === 0 && y > 2) ? 0x8fbcd4 : 0x2f6c9a;  // the lake, with glints
+        v.set(x0 + x, y, 0, c);
+      }
+    }
+    // the frame stands proud of the canvas
+    v.box(x0 - 3, -3, 0, W + 6, 3, 2, 0x6b4a30); v.box(x0 - 3, H, 0, W + 6, 3, 2, 0x6b4a30);
+    v.box(x0 - 3, 0, 0, 3, H, 2, 0x5a3d27); v.box(x0 + W, 0, 0, 3, H, 2, 0x5a3d27);
   });
 }
 function makeFrame(seed) {
@@ -1048,12 +1007,10 @@ class Office {
     this.spots.door.x += this.ox; this.spots.door.z += this.oz;
     this.spots.counter.x += this.ox; this.spots.counter.z += this.oz;
     this.corridorX += this.ox; this.loungeTopZ += this.oz;
-    // brand mark on the left wall, facing the desks
+    // a big framed landscape on the left wall, facing the desks
     const lz = -d / 2 + Math.min(3.6, Math.max(3.0, d * 0.26));
-    const logo = voxLogo(0.038); logo.rotation.y = Math.PI / 2; logo.position.set(-w / 2 + 0.18, 1.15, lz); this.group.add(logo);
-    const logoWord = makeWallText('SCREENAGERS', { height: 0.3 });
-    logoWord.rotation.y = Math.PI / 2; logoWord.position.set(-w / 2 + 0.06, 0.82, lz); this.group.add(logoWord);
-    const logoLight = new THREE.PointLight(0x9ad46a, 1.1, 6, 2); logoLight.position.set(-w / 2 + 1.6, 2.2, lz); this.group.add(logoLight);
+    const art = voxArtwork(0.038); art.rotation.y = Math.PI / 2; art.position.set(-w / 2 + 0.18, 1.15, lz); this.group.add(art);
+    const artLight = new THREE.PointLight(0xffe3b0, 1.0, 6, 2); artLight.position.set(-w / 2 + 1.6, 2.2, lz); this.group.add(artLight);
 
     // landscape outside the platform: a loose ring of trees, bushes and a fallen log
     const ground = new THREE.Group(); ground.position.y = -0.52; this.group.add(ground);
@@ -1845,9 +1802,9 @@ function demoState(tick) {
   const mk = (id, cwd, agent, i) => { const st = agent ? (i === 4 ? 'idle' : states[(i + Math.floor(tick / 5)) % states.length]) : 'unknown'; const k = Math.floor(tick / 2) + i; return ({ id, cwd, cwdName: cwd.split('/').pop(), agent, agent_status: st, focused: id === 'w2:p1', title: agent ? ['Refactor auth flow', 'Fix flaky test', 'Ship landing hero', 'Write migration', 'Review PR #42'][i % 5] : null, sessionId: `demo-${id}`,
     activity: agent ? { lastTs: new Date(Date.now() - (i === 4 ? 90 : i === 1 ? 8 : 0) * 60000).toISOString(), toolCountInWindow: 40 + i * 30, toolTimes: Array.from({ length: 12 + i * 5 }, (_, j) => new Date(Date.now() - ((j * 37 + i * 11) % 30) * 60000).toISOString()), lastTool: { id: `t-${id}-${k}`, name: ['Edit', 'Read', 'Bash', 'Agent'][k % 4], category: ['write', 'read', 'run', 'agent'][k % 4], detail: ['login.tsx', 'schema.prisma', 'npm test', 'review diff'][k % 4], at: new Date(Date.now() - 4000).toISOString() }, pendingAgents: i === 1 && (tick % 12) < 6 && st === 'working' ? 2 : 0, lastUserPrompt: { text: ['make the login page split view', 'why is CI red?', 'add a hero shader', 'migrate users table'][Math.floor(tick / 9 + i) % 4], at: `p-${Math.floor(tick / 9)}` } } : null }); };
   return { ts: Date.now(), herdr: { running: true, version: 'demo' }, agentKinds: ['claude', 'codex', 'gemini', 'copilot', 'cursor', 'amp', 'hermes', 'opencode'], startableKinds: ['claude', 'codex', 'gemini', 'cursor', 'amp', 'opencode'], focused: { pane: 'w2:p1' }, workspaces: [
-    { id: 'w1', label: DEMO_LABELS.w1 || 'screenagers-io', number: 1, focused: false, agent_status: 'unknown', tabs: [{ id: 'w1:t1', label: 'shells', number: 1, panes: [mk('w1:p1', '/x/screenagers-io', null, 0), mk('w1:p2', '/x/storefront', null, 1), mk('w1:p3', '/x/cms', null, 2), mk('w1:p4', '/x/api-server', null, 3)] }] },
+    { id: 'w1', label: DEMO_LABELS.w1 || 'website', number: 1, focused: false, agent_status: 'unknown', tabs: [{ id: 'w1:t1', label: 'shells', number: 1, panes: [mk('w1:p1', '/x/website', null, 0), mk('w1:p2', '/x/storefront', null, 1), mk('w1:p3', '/x/cms', null, 2), mk('w1:p4', '/x/api-server', null, 3)] }] },
     { id: 'w2', label: DEMO_LABELS.w2 || 'storefront', number: 2, focused: true, agent_status: 'working', tabs: [{ id: 'w2:t1', label: 'claude', number: 1, panes: [mk('w2:p1', '/x/storefront', 'claude', 0), mk('w2:p2', '/x/cms', 'claude', 1)] }] },
-    { id: 'w3', label: DEMO_LABELS.w3 || 'screenagers-project', number: 3, focused: false, agent_status: 'idle', tabs: [{ id: 'w3:t1', label: '1', number: 1, panes: [mk('w3:p1', '/x/screenagers-project', 'claude', 2), mk('w3:p2', '/x/screenagers-project', 'codex', 3), mk('w3:p3', '/x/screenagers-project', 'claude', 4)] }] },
+    { id: 'w3', label: DEMO_LABELS.w3 || 'mobile-app', number: 3, focused: false, agent_status: 'idle', tabs: [{ id: 'w3:t1', label: '1', number: 1, panes: [mk('w3:p1', '/x/mobile-app', 'claude', 2), mk('w3:p2', '/x/mobile-app', 'codex', 3), mk('w3:p3', '/x/mobile-app', 'claude', 4)] }] },
   ] };
 }
 if (DEMO) { let tick = 0; applyState(demoState(tick)); setInterval(() => applyState(demoState(++tick)), 2500); } else connect();

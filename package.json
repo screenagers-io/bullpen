@@ -19,7 +19,6 @@
     "server.mjs",
     "public/",
     "scripts/vendor.mjs",
-    "assets/Screenagers-logo.svg",
     "README.md",
     "LICENSE",
     "install.sh",

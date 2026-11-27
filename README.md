@@ -65,7 +65,7 @@ The bar along the bottom does real work in Herdr, not just in the view:
 - **+ Agent** starts a coding agent. The kind list shows only agent CLIs actually installed on this machine, found by checking your login shell's PATH against the kinds Herdr can launch. Pick the kind, the workspace, an optional name, and whether it gets its own tab or splits an existing pane. The server creates the pane, then runs `herdr agent start` in it.
 - **+ Workspace** creates a Herdr workspace from a folder. **Browse…** opens the system folder dialog (Finder, Explorer, or zenity/kdialog on Linux) on the machine running Bullpen; or type a path and end it with `/` to list subfolders as suggestions.
 - If Herdr is not running yet, both buttons and the side panel offer **Start Herdr**, which launches `herdr server` headless in the background so workspaces and agents can be created straight away; **Open terminal** opens a terminal running `herdr` instead. Run `herdr` in any terminal later to attach to the same session.
-- **Customize** restyles the office: Warm oak, Nordic, Walnut, Studio, Sakura, Midnight, Screenagers (black and acid lime, after screenagers.io) or Linen (warm neutral). The choice is remembered in this browser.
+- **Customize** restyles the office: Warm oak, Nordic, Walnut, Studio, Sakura, Midnight or Linen (warm neutral). The choice is remembered in this browser.
 - **Blocked (n)** appears only when agents are waiting on you and jumps the camera to the next one. `b` does the same.
 - **?** opens the legend and keyboard shortcuts.
 
@@ -89,7 +89,7 @@ The rig has hips, knees, shoulders, elbows, a head and a coffee cup on the right
 
 **Wall ornaments.** Bunting runs under the cornice on both walls. On the left wall there is a working clock showing the real time, a pink neon "SHIP IT" sign, and above the bed a kanban board whose sticky notes are the agents themselves, sorted into Idle, Doing, Needs You and Done in the state colours. An LED strip along the cornice shifts colour with the office mood: orange while anyone is blocked, green while agents are working, warm white when quiet. A vine trails from the back-right corner, and a coat stand and fire extinguisher sit by the door.
 
-**Branding.** The Screenagers mark hangs on the left wall above the desks, built from voxels rather than pasted on as a flat image. `assets/Screenagers-logo.svg` is the source, and `assets/rasterise-logo.cjs` is the one-off script that samples it onto the voxel grid and snaps each pixel to the logo's own gradient stops. The resulting map is embedded in the page as the `LOGO` constant, so there is no runtime dependency on the SVG.
+**Artwork.** A big framed landscape hangs on the left wall above the desks: dusk sky, a low sun, snow on the high peaks, green hills and a lake. It is generated in voxels by `voxArtwork` in the page, so there is no image file behind it.
 
 Clutter that carries live data:
 

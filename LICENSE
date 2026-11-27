@@ -20,9 +20,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The Screenagers name and logo (assets/Screenagers-logo.svg and the LOGO voxel map derived from it)
-are trademarks of Screenagers and are NOT covered by this license. You may keep them in unmodified
-copies of Bullpen, but please replace them in forks or derived products.
-
 Bundled third-party code: three.js (public/vendor/three, MIT, see its LICENSE file),
 Press Start 2P and IBM Plex Mono web fonts (public/vendor/fonts, SIL Open Font License 1.1).
